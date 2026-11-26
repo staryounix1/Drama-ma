@@ -1,0 +1,20 @@
+{
+  "name": "مشهد — دراما قصيرة",
+  "short_name": "مشهد",
+  "description": "مسلسلات دراما قصيرة عمودية، حلقة بدقيقة.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06060a",
+  "theme_color": "#06060a",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

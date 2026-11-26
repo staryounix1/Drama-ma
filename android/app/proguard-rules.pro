@@ -1,0 +1,2 @@
+-keep class ai.mashhad.app.NativeBridge { *; }
+-dontwarn org.checkerframework.**
