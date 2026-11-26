@@ -30,7 +30,7 @@ object EpisodePrefetch {
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                     .createDataSource()
 
-                CacheWriter(dataSource, DataSpec(Uri.parse(url)), null).cache()
+                CacheWriter(dataSource, DataSpec(Uri.parse(url)), null, null).cache()
             } catch (_: Exception) {
                 // التحميل المسبق تحسين اختياري؛ الفشل لا يؤثر على التشغيل.
             } finally {
