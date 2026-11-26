@@ -4,7 +4,11 @@
 
 ## ما فيه
 
-- `MainActivity`: WebView يفتح `SITE_URL`، ويعرض صفحة "لا يوجد اتصال" مع إعادة محاولة تلقائية.
+- `MainActivity`: WebView يفتح رابط الموقع.
+  - أثناء التحميل تظهر شاشة انتظار، ولا تبقى الشاشة سوداء أبدًا.
+  - إن كان `SITE_URL` فارغًا أو فشل التحميل أو تجاوز 15 ثانية، تظهر شاشة فيها حقل
+    لإدخال الرابط؛ يُحفظ في `SharedPreferences` ويُفتح تلقائيًا في كل تشغيل لاحق.
+  - إعادة المحاولة تلقائيًا عند عودة الشبكة.
 - `NativeBridge`: جسر `window.MashhadNative` الذي يستدعيه مشغّل الويب
   (`src/lib/native-player.ts`). يقبل فقط روابط https بامتداد فيديو معروف.
 - `PlayerActivity`: ExoPlayer مع:
@@ -18,16 +22,16 @@
 
 ## البناء
 
-المشروع لم يُبنَ في مساحة العمل هذه لأن تنزيل Android SDK يحتاج شبكة إلى
-`dl.google.com` و`maven.google.com` ولم يُمنح الإذن.
-
-على جهاز فيه Android Studio (أو SDK + Gradle 8.9):
-
 ```bash
+export ANDROID_HOME=$HOME/android-sdk
+export PATH=$HOME/gradle-8.9/bin:$PATH
 cd android
-gradle wrapper            # مرة واحدة لإنشاء gradlew إن لم يوجد
-./gradlew assembleDebug   # الحزمة: app/build/outputs/apk/debug/app-debug.apk
+gradle assembleDebug   # الحزمة: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-قبل البناء غيّر `SITE_URL` في `app/build.gradle.kts` إلى نطاق الموقع المنشور،
-وأضف توقيع الإصدار في `signingConfigs` قبل `assembleRelease`.
+## رابط الموقع
+
+`SITE_URL` في `app/build.gradle.kts` فارغ افتراضيًا، فيطلب التطبيق الرابط مرة واحدة
+ويحفظه. لضبطه مسبقًا في الحزمة، اكتب النطاق المنشور في `buildConfigField` ثم أعد البناء.
+
+قبل `assembleRelease` أضف توقيع الإصدار في `signingConfigs`.
