@@ -25,7 +25,7 @@ export default async function AdminLoginPage({
           </span>
           <div>
             <h1 className="text-lg font-extrabold">لوحة تحكم مشهد</h1>
-            <p className="text-[11px] text-white/40">دخول المشرفين فقط</p>
+            <p className="text-[11px] text-[#a99cb5]">دخول المشرفين فقط</p>
           </div>
         </div>
 
@@ -46,7 +46,7 @@ export default async function AdminLoginPage({
           دخول
         </Btn>
 
-        <p className="mt-4 text-center text-[10px] leading-relaxed text-white/30">
+        <p className="mt-4 text-center text-[10px] leading-relaxed text-[#948aa0]">
           كلمة المرور الافتراضية mashhad2026 — غيّرها بمتغير البيئة ADMIN_PASSWORD.
         </p>
       </form>

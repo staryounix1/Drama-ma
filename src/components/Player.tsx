@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Episode, Series } from "@/lib/data";
 import { formatDuration } from "@/lib/data";
 import { useStore } from "@/lib/store";
@@ -86,6 +86,28 @@ export default function Player({
   const prevEp = episodes.find((e) => e.n === ep.n - 1);
   const nextUnlocked =
     !!nextEp && hydrated && (isVip || isUnlocked(series.id, nextEp.n, series.freeEpisodes));
+
+  const [chrome, setChrome] = useState(true);
+  const chromeTimer = useRef<number | null>(null);
+  const chromeOn =
+    chrome || !playing || showSpeed || showEpisodes || !unlocked || videoError;
+  const chromeShown = chromeOn && !showSpeed && !showEpisodes;
+  const sheetOpen = showSpeed || showEpisodes;
+
+  const wake = useCallback(() => {
+    setChrome(true);
+    if (chromeTimer.current) window.clearTimeout(chromeTimer.current);
+    if (playing) {
+      chromeTimer.current = window.setTimeout(() => setChrome(false), 3200);
+    }
+  }, [playing]);
+
+  useEffect(() => {
+    wake();
+    return () => {
+      if (chromeTimer.current) window.clearTimeout(chromeTimer.current);
+    };
+  }, [wake, ep.n, unlocked]);
 
   const say = (message: string) => {
     setToast(message);
@@ -284,6 +306,8 @@ export default function Player({
   return (
     <div
       className="relative h-dvh w-full overflow-hidden bg-black"
+      onPointerDown={wake}
+      onPointerMove={wake}
       onTouchStart={(e) => {
         touchY.current = e.touches[0].clientY;
       }}
@@ -313,7 +337,10 @@ export default function Player({
         playsInline
         preload="auto"
         className="absolute inset-0 h-full w-full object-cover md:h-[94dvh] md:w-auto md:max-w-none md:object-contain"
-        onClick={togglePlay}
+        onClick={() => {
+          wake();
+          togglePlay();
+        }}
         onPlay={() => {
           setPlaying(true);
           setBuffering(false);
@@ -403,10 +430,34 @@ export default function Player({
         </div>
       )}
 
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/75 via-black/10 to-transparent" />
+      <div
+        className={`pointer-events-none absolute inset-0 bg-gradient-to-b from-black/75 via-black/10 to-transparent transition-opacity duration-300 ${
+          chromeOn ? "opacity-100" : "opacity-0"
+        }`}
+      />
 
-      <div className="relative mx-auto flex h-full w-full max-w-[560px] flex-col">
-        <header className="flex items-start gap-2 p-3">
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[3px] bg-white/15"
+        role="progressbar"
+        aria-label="تقدّم الحلقة"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progressPct)}
+      >
+        <div
+          className="h-full bg-gradient-to-l from-gold to-rose"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+
+      <div className="pointer-events-none relative mx-auto flex h-full w-full max-w-[560px] flex-col">
+        <header
+          inert={!chromeShown}
+          aria-hidden={!chromeShown}
+          className={`flex items-start gap-2 p-3 transition-opacity duration-300 ${
+            chromeShown ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+          } ${sheetOpen ? "hidden" : ""}`}
+        >
           <button
             type="button"
             onClick={() => router.push(`/series/${series.id}`)}
@@ -446,7 +497,13 @@ export default function Player({
           </div>
         )}
 
-        <div className="relative flex items-end gap-3 p-3">
+        <div
+          inert={!chromeShown}
+          aria-hidden={!chromeShown}
+          className={`relative flex items-end gap-3 p-3 transition-opacity duration-300 ${
+            chromeShown ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+          } ${sheetOpen ? "hidden" : ""}`}
+        >
           <div className="pointer-events-none absolute inset-x-0 bottom-0 top-[-90px] bg-gradient-to-t from-black/92 via-black/65 to-transparent" />
           <div className="relative min-w-0 flex-1">
             <p className="inline-block max-w-full rounded-lg bg-black/60 px-2 py-1 text-xs leading-relaxed text-white">
@@ -644,61 +701,71 @@ export default function Player({
       )}
 
       {!unlocked && (
-        <div className="animate-fade absolute inset-0 z-40 grid place-items-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="animate-pop w-full max-w-sm rounded-3xl border border-white/10 bg-surface p-5 text-center">
-            <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gold/12 text-gold">
-              <LockIcon size={26} />
-            </span>
-            <h2 className="mt-3 text-lg font-extrabold">{ep.title} مقفلة</h2>
-            <p className="mt-1 text-xs leading-relaxed text-muted">
-              أول {series.freeEpisodes} حلقات مجانية. هذه الحلقة تحتاج {ep.cost} عملة، أو إعلانًا
-              قصيرًا، أو اشتراك VIP.
-            </p>
+        <div className="animate-fade absolute inset-0 z-40 grid place-items-end bg-black/70 backdrop-blur-sm">
+          <div className="animate-sheet pb-safe w-full rounded-t-[28px] bg-elevated ring-1 ring-line">
+            <div className="p-5">
+              <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20" />
+              <span className="flex w-fit items-center gap-1 rounded-full bg-rose/15 px-2.5 py-1 text-[10px] font-bold text-rose-light ring-1 ring-rose/25">
+                <LockIcon size={11} />
+                الحلقة {ep.n}
+              </span>
+              <h2 className="mt-2 text-[20px] font-extrabold leading-snug">
+                {ep.title} مقفلة
+              </h2>
+              <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                أول {series.freeEpisodes} حلقات مجانية. هذه الحلقة تحتاج {ep.cost} عملة، أو إعلانًا
+                قصيرًا، أو اشتراك VIP.
+              </p>
 
-            <div className="mt-4 space-y-2">
+              <div className="mt-4 flex items-center justify-between rounded-2xl bg-surface px-3.5 py-3 ring-1 ring-line">
+                <span className="text-[12px] text-muted">رصيدك المتاح حاليًا</span>
+                <span className="flex items-center gap-1.5 text-[13px] font-extrabold text-gold tabular-nums">
+                  <CoinIcon size={16} />
+                  {coins.toLocaleString("en-US")} عملة
+                </span>
+              </div>
+
+              <div className="mt-3 rounded-2xl bg-surface p-3.5 ring-1 ring-rose/25">
+                <p className="text-[13px] font-bold">
+                  افتح هذه الحلقة فورًا {"\u00b7"} {ep.cost} عملة
+                </p>
+                <p className="mt-0.5 text-[11px] text-dim">خصم مباشر وآمن من رصيدك</p>
+                <button
+                  type="button"
+                  onClick={buyUnlock}
+                  className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-l from-rose to-rose-soft text-[13px] font-extrabold text-white shadow-[0_8px_24px_rgba(255,79,117,0.4)]"
+                >
+                  <CoinIcon size={16} />
+                  فتح الحلقة الآن ({ep.cost} عملة)
+                </button>
+              </div>
+
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdLeft(adSeconds)}
+                  disabled={adLeft !== null}
+                  className="flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-surface text-[11px] font-bold text-white ring-1 ring-line disabled:opacity-60"
+                >
+                  <PlayIcon size={13} className="text-rose" />
+                  {adLeft !== null ? `إعلان… ${adLeft}` : "إعلان مجاني"}
+                </button>
+                <Link
+                  href="/recharge"
+                  className="flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-gold/15 text-[11px] font-extrabold text-gold ring-1 ring-gold/25"
+                >
+                  اشتراك VIP
+                </Link>
+              </div>
+
               <button
                 type="button"
-                onClick={buyUnlock}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-rose to-violet py-3 text-sm font-extrabold text-white"
+                onClick={() => router.push(`/series/${series.id}`)}
+                className="mt-3 flex min-h-9 w-full items-center justify-center text-[11px] font-bold text-dim"
               >
-                <CoinIcon size={17} />
-                فتح الحلقة بـ {ep.cost} عملة
+                العودة لصفحة المسلسل
               </button>
-              <button
-                type="button"
-                onClick={() => setAdLeft(adSeconds)}
-                disabled={adLeft !== null}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/8 py-3 text-sm font-bold text-white disabled:opacity-60"
-              >
-                <PlayIcon size={15} />
-                {adLeft !== null ? `جارٍ الإعلان… ${adLeft}` : "شاهد إعلانًا لفتحها مجانًا"}
-              </button>
-              <Link
-                href="/recharge"
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gold/15 py-3 text-sm font-extrabold text-gold"
-              >
-                اشتراك VIP — كل الحلقات مفتوحة
-              </Link>
             </div>
-
-            <p className="mt-3 text-[11px] text-muted">
-              رصيدك: <span className="font-bold text-gold">{coins.toLocaleString("en-US")}</span> عملة
-              {coins < ep.cost && (
-                <>
-                  {" "}•{" "}
-                  <Link href="/recharge" className="font-bold text-rose">
-                    اشحن الآن
-                  </Link>
-                </>
-              )}
-            </p>
-            <button
-              type="button"
-              onClick={() => router.push(`/series/${series.id}`)}
-              className="mt-3 text-[11px] font-bold text-muted"
-            >
-              العودة لصفحة المسلسل
-            </button>
           </div>
         </div>
       )}

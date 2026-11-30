@@ -8,6 +8,7 @@ import {
   DEFAULT_SETTINGS,
   SEED_SITE,
   visibleSeries,
+  type Announcement,
   type CoinPack,
   type SiteSettings,
   type VipPlan,
@@ -18,10 +19,12 @@ type PublicContent = {
   settings: SiteSettings;
   packs: CoinPack[];
   plans: VipPlan[];
+  announcement: Announcement | null;
 };
 
 type Ctx = PublicContent & {
   ready: boolean;
+  error: boolean;
   getSeries: (id: string) => Series | undefined;
   searchSeries: (query: string) => Series[];
   seriesByGenre: (genre: string) => Series[];
@@ -35,28 +38,43 @@ const INITIAL: PublicContent = {
   settings: DEFAULT_SETTINGS,
   packs: DEFAULT_PACKS,
   plans: DEFAULT_PLANS,
+  announcement: null,
 };
 
 export function ContentProvider({ children }: { children: React.ReactNode }) {
   const [content, setContent] = useState<PublicContent>(INITIAL);
   const [ready, setReady] = useState(false);
+  const [error, setError] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    fetch("/api/site", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
+    setError(false);
+    const draftFlag =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("draft") === "1";
+    fetch(`/api/site${draftFlag ? "?draft=1" : ""}`, { cache: "no-store" })
+      .then((r) => {
+        if (!r.ok) throw new Error(`site ${r.status}`);
+        return r.json();
+      })
       .then((data: PublicContent | null) => {
-        if (!alive || !data) return;
+        if (!alive) return;
+        if (!data) throw new Error("site payload missing");
         setContent({
           series: data.series ?? INITIAL.series,
           settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
           packs: data.packs ?? DEFAULT_PACKS,
           plans: data.plans ?? DEFAULT_PLANS,
+          announcement: data.announcement ?? null,
         });
         setReady(true);
       })
-      .catch(() => setReady(true));
+      .catch(() => {
+        if (!alive) return;
+        setError(true);
+        setReady(true);
+      });
     return () => {
       alive = false;
     };
@@ -88,8 +106,8 @@ export function ContentProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<Ctx>(
-    () => ({ ...content, ready, getSeries, searchSeries, seriesByGenre, refresh }),
-    [content, ready, getSeries, searchSeries, seriesByGenre, refresh],
+    () => ({ ...content, ready, error, getSeries, searchSeries, seriesByGenre, refresh }),
+    [content, ready, error, getSeries, searchSeries, seriesByGenre, refresh],
   );
 
   return <ContentContext.Provider value={value}>{children}</ContentContext.Provider>;

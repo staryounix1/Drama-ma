@@ -1,8 +1,15 @@
 import { NextResponse } from "next/server";
-import { readSite, updateSite } from "@/lib/server/content";
+import {
+  discardDraft,
+  draftChanges,
+  hasDraft,
+  publishDraft,
+  readWorkingCopy,
+  updateDraft,
+} from "@/lib/server/content";
 import { isAdmin } from "@/lib/server/auth";
-import type { CoinPack, VipPlan, SiteSettings } from "@/lib/site";
-import type { Series } from "@/lib/data";
+import type { Announcement, CoinPack, MessageTemplate, SiteSettings, VipPlan } from "@/lib/site";
+import type { EpisodeVideo, Series } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +20,15 @@ type Action =
   | { action: "moveSeries"; id: string; direction: "up" | "down" }
   | { action: "saveSettings"; settings: Partial<SiteSettings> }
   | { action: "saveCommerce"; packs?: CoinPack[]; plans?: VipPlan[] }
+  | { action: "saveEpisode"; seriesId: string; episode: EpisodeVideo }
+  | { action: "deleteEpisode"; seriesId: string; n: number }
+  | { action: "publishEpisode"; seriesId: string; n: number }
+  | { action: "saveAnnouncement"; announcement: Announcement }
+  | { action: "launchAnnouncement" }
+  | { action: "stopAnnouncement" }
+  | { action: "saveTemplate"; template: MessageTemplate }
+  | { action: "publish" }
+  | { action: "discard" }
   | { action: "resetContent" };
 
 function num(value: unknown, fallback: number): number {
@@ -32,6 +48,27 @@ function safeUrl(value: unknown): string {
   }
 }
 
+function cleanEpisode(raw: EpisodeVideo): EpisodeVideo | null {
+  const n = Math.round(num(raw?.n, 0));
+  const src = safeUrl(raw?.src);
+  if (!(n >= 1) || !src) return null;
+  const duration = Math.round(num(raw?.duration, 0));
+  const publishAt = raw?.publishAt ? new Date(raw.publishAt) : null;
+  return {
+    n,
+    src,
+    ...(raw?.title?.trim() ? { title: raw.title.trim() } : {}),
+    ...(raw?.hook?.trim() ? { hook: raw.hook.trim() } : {}),
+    ...(safeUrl(raw?.poster) ? { poster: safeUrl(raw.poster) } : {}),
+    ...(duration > 0 ? { duration } : {}),
+    ...(publishAt && !Number.isNaN(publishAt.getTime())
+      ? { publishAt: publishAt.toISOString() }
+      : {}),
+    ...(raw?.vipAccess ? { vipAccess: true } : {}),
+    ...(raw?.draft ? { draft: true } : {}),
+  };
+}
+
 function cleanSeries(raw: Series): Series {
   const id =
     (raw.id || raw.title || "series")
@@ -39,18 +76,8 @@ function cleanSeries(raw: Series): Series {
       .replace(/[^a-z0-9\u0600-\u06FF]+/g, "-")
       .replace(/^-+|-+$/g, "") || "series";
   const videos = (Array.isArray(raw.videos) ? raw.videos : [])
-    .map((video) => {
-      const n = Math.round(num(video?.n, 0));
-      const src = safeUrl(video?.src);
-      const duration = Math.round(num(video?.duration, 0));
-      return {
-        n,
-        src,
-        ...(video?.title?.trim() ? { title: video.title.trim() } : {}),
-        ...(duration > 0 ? { duration } : {}),
-      };
-    })
-    .filter((video) => video.n >= 1 && video.src);
+    .map(cleanEpisode)
+    .filter((video): video is EpisodeVideo => video !== null);
 
   return {
     ...raw,
@@ -76,7 +103,15 @@ export async function GET() {
   if (!(await isAdmin())) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  return NextResponse.json(await readSite(), { headers: { "Cache-Control": "no-store" } });
+  const [site, draft, changes] = await Promise.all([
+    readWorkingCopy(),
+    hasDraft(),
+    draftChanges(),
+  ]);
+  return NextResponse.json(
+    { site, draft, changes },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 export async function PUT(request: Request) {
@@ -92,7 +127,16 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const data = await updateSite((draft) => {
+    if (body.action === "publish") {
+      const site = await publishDraft();
+      return NextResponse.json({ ok: true, site, draft: false, changes: 0 });
+    }
+    if (body.action === "discard") {
+      const site = await discardDraft();
+      return NextResponse.json({ ok: true, site, draft: false, changes: 0 });
+    }
+
+    const data = await updateDraft((draft) => {
       switch (body.action) {
         case "saveSeries": {
           const clean = cleanSeries(body.series);
@@ -134,13 +178,60 @@ export async function PUT(request: Request) {
           if (Array.isArray(body.packs)) draft.packs = body.packs;
           if (Array.isArray(body.plans)) draft.plans = body.plans;
           break;
+        case "saveEpisode": {
+          const target = draft.series.find((s) => s.id === body.seriesId);
+          if (!target) throw new Error("المسلسل غير موجود");
+          const clean = cleanEpisode(body.episode);
+          if (!clean) throw new Error("رابط الفيديو مطلوب ورقم الحلقة صحيح");
+          const videos = (target.videos ?? []).filter((v) => v.n !== clean.n);
+          target.videos = [...videos, clean].sort((a, b) => a.n - b.n);
+          if (clean.n > target.episodeCount) target.episodeCount = clean.n;
+          break;
+        }
+        case "deleteEpisode": {
+          const target = draft.series.find((s) => s.id === body.seriesId);
+          if (target) target.videos = (target.videos ?? []).filter((v) => v.n !== body.n);
+          break;
+        }
+        case "publishEpisode": {
+          const target = draft.series.find((s) => s.id === body.seriesId);
+          const video = target?.videos?.find((v) => v.n === body.n);
+          if (video) {
+            delete video.draft;
+            delete video.publishAt;
+          }
+          break;
+        }
+        case "saveAnnouncement":
+          draft.announcement = {
+            ...body.announcement,
+            createdAt: new Date().toISOString(),
+          };
+          break;
+        case "launchAnnouncement":
+          if (draft.announcement) {
+            draft.announcement.active = true;
+            draft.announcement.publishAt = new Date().toISOString();
+          }
+          break;
+        case "stopAnnouncement":
+          if (draft.announcement) draft.announcement.active = false;
+          break;
+        case "saveTemplate": {
+          const list = draft.templates ?? [];
+          const i = list.findIndex((t) => t.id === body.template.id);
+          if (i >= 0) list[i] = body.template;
+          else list.push(body.template);
+          draft.templates = list;
+          break;
+        }
         case "resetContent":
           break;
         default:
           throw new Error("إجراء غير معروف");
       }
     });
-    return NextResponse.json({ ok: true, site: data });
+    return NextResponse.json({ ok: true, site: data, draft: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "فشل الحفظ";
     return NextResponse.json({ error: message }, { status: 400 });

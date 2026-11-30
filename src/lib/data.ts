@@ -30,7 +30,18 @@ export type EpisodeVideo = {
   src: string;
   title?: string;
   duration?: number;
+  hook?: string;
+  poster?: string;
+  publishAt?: string;
+  vipAccess?: boolean;
+  draft?: boolean;
 };
+
+export function isEpisodeLive(video: EpisodeVideo, now = Date.now()): boolean {
+  if (video.draft) return false;
+  if (video.publishAt && new Date(video.publishAt).getTime() > now) return false;
+  return true;
+}
 
 export const GENRES = [
   "رومانسي",
@@ -344,7 +355,7 @@ export type Episode = {
 export function episodesOf(series: Series): Episode[] {
   const custom = new Map<number, EpisodeVideo>();
   for (const video of series.videos ?? []) {
-    if (video && Number.isFinite(video.n) && video.src.trim()) {
+    if (video && Number.isFinite(video.n) && video.src.trim() && isEpisodeLive(video)) {
       custom.set(Number(video.n), { ...video, src: video.src.trim() });
     }
   }

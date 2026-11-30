@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 export const inputClass =
-  "w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/30 focus:border-rose/60";
+  "w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none transition placeholder:text-[#8f8499] focus:border-rose/60";
 
 export function Field({
   label,
@@ -18,9 +18,9 @@ export function Field({
 }) {
   return (
     <label className={`block ${className}`}>
-      <span className="mb-1 block text-xs font-bold text-white/70">{label}</span>
+      <span className="mb-1 block text-xs font-bold text-[#f1ecf6]">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-[11px] text-white/40">{hint}</span>}
+      {hint && <span className="mt-1 block text-xs text-[#c9c2d4]">{hint}</span>}
     </label>
   );
 }
@@ -51,8 +51,8 @@ export function Toggle({
       className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2.5 text-start"
     >
       <span>
-        <span className="block text-xs font-bold text-white/80">{label}</span>
-        {hint && <span className="block text-[11px] text-white/40">{hint}</span>}
+        <span className="block text-[13px] font-bold text-[#f5f2f8]">{label}</span>
+        {hint && <span className="block text-xs text-[#c9c2d4]">{hint}</span>}
       </span>
       <span
         className={`relative h-6 w-11 shrink-0 rounded-full transition ${
@@ -86,7 +86,7 @@ export function Card({
         <header className="mb-4 flex items-start justify-between gap-3">
           <div>
             {title && <h2 className="text-sm font-extrabold">{title}</h2>}
-            {subtitle && <p className="mt-0.5 text-[11px] text-white/40">{subtitle}</p>}
+            {subtitle && <p className="mt-0.5 text-xs text-[#c9c2d4]">{subtitle}</p>}
           </div>
           {actions}
         </header>
@@ -106,10 +106,10 @@ export function Btn({
 }) {
   const styles =
     variant === "primary"
-      ? "bg-rose text-white hover:brightness-110"
+      ? "bg-[#d91a46] text-white hover:bg-[#e41f4c]"
       : variant === "danger"
         ? "border border-rose/40 text-rose hover:bg-rose/10"
-        : "border border-white/12 text-white/80 hover:bg-white/5";
+        : "border border-white/20 text-[#f2eef7] hover:bg-white/5";
   return (
     <button
       {...props}

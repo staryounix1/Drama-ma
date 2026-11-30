@@ -1,75 +1,83 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { usePathname } from "next/navigation";
 
-const LINKS = [
+export const ADMIN_LINKS = [
   { href: "/admin", label: "نظرة عامة", icon: "▦" },
-  { href: "/admin/series", label: "المسلسلات", icon: "◫" },
-  { href: "/admin/settings", label: "الإعدادات والباقات", icon: "⚙" },
+  { href: "/admin/upload", label: "رفع حلقة", icon: "⤒" },
+  { href: "/admin/episodes", label: "الحلقات", icon: "◫" },
+  { href: "/admin/notifications", label: "الإشعارات", icon: "◔" },
+  { href: "/admin/series", label: "المسلسلات", icon: "▤" },
+  { href: "/admin/settings", label: "الإعدادات", icon: "⚙" },
 ];
 
-export default function AdminNav() {
+function isActive(pathname: string, href: string) {
+  return href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
+}
+
+export function AdminSidebar() {
   const pathname = usePathname();
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-
-  const logout = async () => {
-    setBusy(true);
-    await fetch("/api/admin/logout", { method: "POST" });
-    router.replace("/admin/login");
-    router.refresh();
-  };
-
   return (
-    <aside className="flex shrink-0 flex-col gap-2 border-white/8 bg-[#0d0d14] p-4 md:h-dvh md:w-60 md:border-e">
-      <Link href="/admin" className="mb-4 flex items-center gap-2">
-        <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-rose to-violet text-white">
+    <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-1 border-e border-white/8 bg-[#06060a]/80 p-4 backdrop-blur-xl md:flex">
+      <Link href="/admin" className="mb-5 flex items-center gap-2.5 px-1">
+        <span className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-rose to-[#7a2a52] text-sm font-black text-white shadow-[0_8px_24px_-8px_#ff4f75]">
           ◆
         </span>
-        <span className="text-base font-extrabold">
-          لوحة التحكم
-          <span className="block text-[10px] font-bold text-rose">مشهد</span>
+        <span className="text-base font-extrabold leading-tight">
+          استوديو الإدارة
+          <span className="block text-xs font-bold tracking-widest text-rose-light">مشهد دراما</span>
         </span>
       </Link>
-
-      <nav className="flex flex-row gap-1 overflow-x-auto md:flex-col">
-        {LINKS.map((link) => {
-          const active =
-            link.href === "/admin" ? pathname === "/admin" : pathname.startsWith(link.href);
+      <nav className="flex flex-col gap-1">
+        {ADMIN_LINKS.map((link) => {
+          const active = isActive(pathname, link.href);
           return (
             <Link
               key={link.href}
               href={link.href}
-              className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold transition ${
-                active ? "bg-rose text-white" : "text-white/70 hover:bg-white/5 hover:text-white"
+              className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
+                active
+                  ? "bg-rose/15 text-white shadow-[inset_0_0_0_1px_rgba(255,79,117,.35)]"
+                  : "text-white/60 hover:bg-white/5 hover:text-white"
               }`}
             >
-              <span aria-hidden>{link.icon}</span>
+              <span aria-hidden className={active ? "text-rose" : "text-white/40"}>
+                {link.icon}
+              </span>
               {link.label}
             </Link>
           );
         })}
       </nav>
-
-      <div className="mt-auto hidden flex-col gap-2 border-t border-white/8 pt-3 md:flex">
-        <Link
-          href="/"
-          target="_blank"
-          className="rounded-xl px-3 py-2 text-sm font-bold text-white/70 hover:bg-white/5 hover:text-white"
-        >
-          ↗ عرض الموقع
-        </Link>
-        <button
-          type="button"
-          onClick={logout}
-          disabled={busy}
-          className="rounded-xl px-3 py-2 text-start text-sm font-bold text-rose hover:bg-rose/10 disabled:opacity-50"
-        >
-          تسجيل الخروج
-        </button>
-      </div>
     </aside>
   );
 }
+
+export function AdminDock() {
+  const pathname = usePathname();
+  const items = ADMIN_LINKS.slice(0, 5);
+  return (
+    <nav className="fixed inset-x-3 bottom-3 z-40 flex justify-between gap-1 rounded-2xl border border-white/10 bg-[#0b0b12]/90 p-1.5 shadow-[0_20px_50px_-20px_#000] backdrop-blur-xl md:hidden">
+      {items.map((link) => {
+        const active = isActive(pathname, link.href);
+        return (
+          <Link
+            key={link.href}
+            href={link.href}
+            className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-xs font-bold transition ${
+              active ? "bg-[#d92c53] text-white shadow-[0_8px_20px_-10px_#ff4f75]" : "text-[#f4f1f8]"
+            }`}
+          >
+            <span aria-hidden className="text-base leading-none">
+              {link.icon}
+            </span>
+            {link.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+export default AdminSidebar;

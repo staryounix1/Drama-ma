@@ -11,12 +11,12 @@ android {
         applicationId = "ai.mashhad.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
 
         // عنوان الموقع داخل تطبيق الويب. اتركه فارغًا ليُطلب من المستخدم مرة واحدة
         // ويُحفظ في التطبيق، أو ضع رابط موقعك المنشور هنا ليفتح مباشرة.
-        buildConfigField("String", "SITE_URL", "\"\"")
+        buildConfigField("String", "SITE_URL", "\"https://drama-ma.vercel.app\"")
     }
 
     buildFeatures {

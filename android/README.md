@@ -31,7 +31,8 @@ gradle assembleDebug   # الحزمة: app/build/outputs/apk/debug/app-debug.apk
 
 ## رابط الموقع
 
-`SITE_URL` في `app/build.gradle.kts` فارغ افتراضيًا، فيطلب التطبيق الرابط مرة واحدة
-ويحفظه. لضبطه مسبقًا في الحزمة، اكتب النطاق المنشور في `buildConfigField` ثم أعد البناء.
+`SITE_URL` في `app/build.gradle.kts` مضبوط على النطاق المنشور
+(`https://drama-ma.vercel.app`) فيفتح التطبيق الموقع مباشرة. إن أردت تركه فارغًا
+ليطلب الرابط مرة واحدة ويحفظه، أفرغ `buildConfigField` ثم أعد البناء.
 
 قبل `assembleRelease` أضف توقيع الإصدار في `signingConfigs`.

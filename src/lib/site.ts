@@ -33,11 +33,31 @@ export type SiteSettings = {
   unlockCostDefault: number;
 };
 
+export type MessageTemplate = {
+  id: string;
+  title: string;
+  body: string;
+};
+
+export type Announcement = {
+  title: string;
+  body: string;
+  seriesId: string;
+  episode: number;
+  channel: "banner" | "ticker";
+  vipOnly: boolean;
+  active: boolean;
+  publishAt?: string;
+  createdAt: string;
+};
+
 export type SiteData = {
   series: Series[];
   settings: SiteSettings;
   packs: CoinPack[];
   plans: VipPlan[];
+  announcement?: Announcement | null;
+  templates?: MessageTemplate[];
   updatedAt: string;
 };
 
@@ -71,11 +91,37 @@ export const DEFAULT_PLANS: VipPlan[] = [
   { id: "vip-90", days: 90, label: "3 أشهر", note: "أوفر باقة", price: 19.99 },
 ];
 
+export const DEFAULT_TEMPLATES: MessageTemplate[] = [
+  {
+    id: "tpl-hot",
+    title: "🔥 الحلقة الجديدة وصلت",
+    body: "الحلقة الجديدة من مسلسلك المفضل متاحة الآن — شاهديها قبل الجميع.",
+  },
+  {
+    id: "tpl-mystery",
+    title: "لحظة لا تُفوّت",
+    body: "السر الذي انتظرتِه طويلًا ينكشف في هذه الحلقة… افتحيها الآن.",
+  },
+  {
+    id: "tpl-vip",
+    title: "👑 حصريًا لمشتركي VIP",
+    body: "حلقة اليوم متاحة لكِ مجانًا ضمن عضويتك — استمتعي بالمشاهدة.",
+  },
+];
+
+export function isAnnouncementLive(a?: Announcement | null, now = Date.now()): boolean {
+  if (!a || !a.active) return false;
+  if (a.publishAt && new Date(a.publishAt).getTime() > now) return false;
+  return true;
+}
+
 export const SEED_SITE: SiteData = {
   series: SERIES,
   settings: DEFAULT_SETTINGS,
   packs: DEFAULT_PACKS,
   plans: DEFAULT_PLANS,
+  announcement: null,
+  templates: DEFAULT_TEMPLATES,
   updatedAt: new Date(0).toISOString(),
 };
 

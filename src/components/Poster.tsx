@@ -22,62 +22,44 @@ export function moodStyle(mood: Mood): React.CSSProperties {
 type PosterProps = {
   series: Series;
   className?: string;
-  size?: "sm" | "md" | "lg";
   showRank?: number;
 };
 
-export default function Poster({ series, className = "", size = "md", showRank }: PosterProps) {
-  const titleSize =
-    size === "lg" ? "text-3xl" : size === "sm" ? "text-base" : "text-xl";
-
+export default function Poster({ series, className = "", showRank }: PosterProps) {
   return (
     <div
-      className={`grain relative isolate overflow-hidden rounded-2xl ring-1 ring-white/10 ${className}`}
+      className={`grain relative isolate overflow-hidden rounded-card ring-1 ring-line shadow-[0_6px_20px_rgba(0,0,0,0.45)] ${className}`}
       style={moodStyle(series.mood)}
     >
       <div
-        className="absolute inset-0 opacity-60"
+        className="absolute inset-0 opacity-40"
         style={{
           background:
-            "repeating-linear-gradient(115deg, rgba(255,255,255,.06) 0 1px, transparent 1px 26px)",
+            "repeating-linear-gradient(115deg, rgba(255,255,255,.05) 0 1px, transparent 1px 26px)",
         }}
       />
-      <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-ink/85 to-transparent" />
 
-      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-        {series.isNew && (
-          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-black">
+      <div className="absolute top-2 left-2 right-2 flex items-center gap-1 overflow-hidden">
+        {series.hot ? (
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-[#c92048] px-1.5 py-0.5 text-[10px] font-bold text-white">
+            حصري
+          </span>
+        ) : series.isNew ? (
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-l from-[#d92c53] to-[#5b2a86] px-1.5 py-0.5 text-[10px] font-bold text-white">
             جديد
           </span>
-        )}
-        {series.hot && (
-          <span className="rounded-full bg-[#b3123a] px-2 py-0.5 text-[10px] font-black text-white">
-            الأكثر مشاهدة
-          </span>
-        )}
+        ) : null}
       </div>
 
       {typeof showRank === "number" && (
-        <span className="absolute top-1 right-2 text-4xl font-black text-white/25">
+        <span className="absolute bottom-1 right-2 text-4xl font-black leading-none text-white/30 drop-shadow">
           {showRank}
         </span>
       )}
 
-      <div className="absolute inset-x-0 bottom-0 p-3">
-        <h3 className={`${titleSize} line-clamp-2 leading-tight font-extrabold text-white drop-shadow`}>
-          {series.title}
-        </h3>
-        <p className="mt-1 flex items-center gap-1.5 text-[11px] text-white/70">
-          <span>{series.genres[0]}</span>
-          <span className="opacity-40">•</span>
-          <span>{series.episodeCount} حلقة</span>
-          <span className="opacity-40">•</span>
-          <span>{series.status}</span>
-        </p>
-      </div>
-
-      <span className="absolute top-2.5 right-2.5 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-bold text-gold backdrop-blur">
-        ★ {series.rating.toFixed(1)}
+      <span className="absolute top-2 left-2 flex items-center gap-0.5 rounded-full bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-[#fbbf24]">
+        {"\u2605"} {series.rating.toFixed(1)}
       </span>
     </div>
   );
