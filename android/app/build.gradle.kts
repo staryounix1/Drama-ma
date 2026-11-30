@@ -11,8 +11,8 @@ android {
         applicationId = "ai.mashhad.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         // عنوان الموقع داخل تطبيق الويب. اتركه فارغًا ليُطلب من المستخدم مرة واحدة
         // ويُحفظ في التطبيق، أو ضع رابط موقعك المنشور هنا ليفتح مباشرة.
