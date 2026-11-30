@@ -13,6 +13,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import ai.mashhad.app.data.App
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -35,12 +36,17 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var banner: TextView
     private var attempts = 0
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var seriesId = ""
+    private var episodeNumber = 1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        App.init(this)
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val episode = intent.getIntExtra(EXTRA_EPISODE, 1)
+        seriesId = intent.getStringExtra(EXTRA_SERIES).orEmpty()
+        episodeNumber = episode
         window.setTitle("$title • الحلقة $episode")
 
         playerView = PlayerView(this).apply {
@@ -198,8 +204,18 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        saveProgress()
         super.onStop()
         player?.pause()
+    }
+
+    private fun saveProgress() {
+        val p = player ?: return
+        if (seriesId.isBlank()) return
+        val duration = p.duration
+        if (duration <= 0) return
+        val progress = (p.currentPosition.toFloat() / duration).coerceIn(0f, 1f)
+        App.store.recordWatch(seriesId, episodeNumber, progress)
     }
 
     override fun onDestroy() {
@@ -216,6 +232,7 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
         const val EXTRA_EPISODE = "episode"
+        const val EXTRA_SERIES = "series"
 
         private const val MIN_BUFFER_MS = 30_000
         private const val MAX_BUFFER_MS = 60_000

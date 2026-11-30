@@ -1,391 +1,291 @@
 package ai.mashhad.app
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.Uri
 import android.os.Bundle
-import android.text.InputType
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.JavascriptInterface
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
+import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import ai.mashhad.app.data.App
+import ai.mashhad.app.data.Episode
+import ai.mashhad.app.data.Series
+import ai.mashhad.app.data.episodes
+import ai.mashhad.app.ui.ContentState
+import ai.mashhad.app.ui.theme.Cairo
+import ai.mashhad.app.ui.theme.Gold
+import ai.mashhad.app.ui.theme.Ink
+import ai.mashhad.app.ui.theme.MashhadTheme
+import ai.mashhad.app.ui.theme.Muted
+import ai.mashhad.app.ui.theme.Rose
+import ai.mashhad.app.ui.theme.RoseSoft
+import ai.mashhad.app.ui.theme.Surface1
+import ai.mashhad.app.ui.theme.Line
+import ai.mashhad.app.ui.viewer.AccountScreen
+import ai.mashhad.app.ui.viewer.ExploreScreen
+import ai.mashhad.app.ui.viewer.HomeScreen
+import ai.mashhad.app.ui.viewer.LibraryScreen
+import ai.mashhad.app.ui.viewer.PaywallScreen
+import ai.mashhad.app.ui.viewer.RechargeScreen
+import ai.mashhad.app.ui.viewer.SearchScreen
+import ai.mashhad.app.ui.viewer.SeriesScreen
+import ai.mashhad.app.admin.AdminRoot
 
-/**
- * يفتح موقع مشهد داخل WebView ويحوّل تشغيل الحلقات إلى مشغّل ExoPlayer الأصلي
- * عبر الجسر window.MashhadNative.
- *
- * الشاشة لا تبقى سوداء أبدًا: أثناء التحميل تظهر شاشة انتظار، وإذا فشل عنوان
- * الموقع أو لم يكن مضبوطًا تظهر شاشة خطأ فيها حقل لإدخال الرابط وحفظه.
- */
 class MainActivity : AppCompatActivity() {
-
-    private lateinit var webView: WebView
-    private lateinit var loadingView: View
-    private lateinit var errorView: View
-    private lateinit var errorMessage: TextView
-    private lateinit var urlField: EditText
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-
-    private var pageLoaded = false
-    private var loadFailed = false
-    private var loadToken = 0
-    private var currentHost: String? = null
-
-    private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        webView = buildWebView()
-        loadingView = buildLoadingView()
-        errorView = buildErrorView()
-
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        root.addView(webView)
-        root.addView(loadingView)
-        root.addView(errorView)
-        setContentView(root)
-
-        val startUrl = savedUrl()
-        if (startUrl.isBlank()) {
-            showError("اختر رابط موقع «مشهد» ليُفتح داخل التطبيق. لن تحتاج لإدخاله مرة أخرى بعد ذلك.")
-        } else {
-            openSite(startUrl)
-        }
-        watchConnectivity()
-    }
-
-    // ---------------------------------------------------------------- الواجهة
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun buildWebView(): WebView = WebView(this).apply {
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-        setBackgroundColor(Color.BLACK)
-        visibility = View.GONE
-        settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            cacheMode = WebSettings.LOAD_DEFAULT
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            allowFileAccess = false
-            allowContentAccess = false
-            userAgentString = "$userAgentString MashhadApp/1.0"
-        }
-        addJavascriptInterface(NativeBridge(), "MashhadNative")
-        webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url
-                if (url.host != null && url.host == currentHost) return false
-                return openExternally(url)
-            }
-
-            override fun onReceivedError(
-                view: WebView,
-                request: WebResourceRequest,
-                error: WebResourceError,
-            ) {
-                if (!request.isForMainFrame) return
-                loadFailed = true
-                showError("تعذّر الوصول إلى الموقع. تحقّق من الرابط أو من اتصال الإنترنت.")
-            }
-
-            override fun onReceivedHttpError(
-                view: WebView,
-                request: WebResourceRequest,
-                errorResponse: WebResourceResponse,
-            ) {
-                if (!request.isForMainFrame) return
-                loadFailed = true
-                showError("الموقع أعاد خطأ ${errorResponse.statusCode}. تحقّق من الرابط.")
-            }
-
-            override fun onPageFinished(view: WebView, url: String) {
-                if (loadFailed) return
-                pageLoaded = true
-                showWebView()
+        App.init(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MashhadTheme { MashhadApp() }
             }
         }
     }
+}
 
-    private fun buildLoadingView(): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.BLACK)
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-        }
-        box.addView(TextView(this).apply {
-            text = "مشهد"
-            setTextColor(Color.parseColor("#E5484D"))
-            textSize = 30f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        })
-        box.addView(ProgressBar(this).apply {
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#E5484D"))
-            val params = LinearLayout.LayoutParams(dp(32), dp(32))
-            params.topMargin = dp(24)
-            layoutParams = params
-        })
-        box.addView(TextView(this).apply {
-            text = "جارٍ التحميل…"
-            setTextColor(Color.parseColor("#9A9AA8"))
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, 0)
-        })
-        return box
-    }
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
-    private fun buildErrorView(): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#08080B"))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            setPadding(dp(28), dp(28), dp(28), dp(28))
-            visibility = View.GONE
-        }
-        box.addView(TextView(this).apply {
-            text = "مشهد"
-            setTextColor(Color.parseColor("#E5484D"))
-            textSize = 28f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        })
-        errorMessage = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(20))
-        }
-        box.addView(errorMessage)
-        urlField = EditText(this).apply {
-            hint = "https://example.com"
-            setHintTextColor(Color.parseColor("#6E6E7A"))
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            maxLines = 1
-            setSingleLine(true)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#141419"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#3A3A46"))
-            }
-        }
-        box.addView(urlField, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ))
-        box.addView(Button(this).apply {
-            text = "فتح الموقع"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E5484D"))
-                cornerRadius = dp(12).toFloat()
-            }
-            val params = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-            params.topMargin = dp(16)
-            layoutParams = params
-            setOnClickListener {
-                val typed = urlField.text.toString()
-                val url = normalizeUrl(typed)
-                if (url == null) {
-                    errorMessage.text = "الرابط غير صالح. اكتب رابطًا يبدأ بـ https://"
-                } else {
-                    openSite(url)
+private val tabs = listOf(
+    Tab("home", "الرئيسية", Icons.Filled.Home),
+    Tab("explore", "استكشاف", Icons.Filled.Search),
+    Tab("library", "مكتبتي", Icons.Filled.Bookmark),
+    Tab("me", "حسابي", Icons.Filled.AccountCircle),
+)
+
+fun playEpisode(context: Context, series: Series, episode: Episode) {
+    context.startActivity(
+        Intent(context, PlayerActivity::class.java)
+            .putExtra(PlayerActivity.EXTRA_URL, episode.clip)
+            .putExtra(PlayerActivity.EXTRA_TITLE, "${series.title} · ${episode.title}")
+            .putExtra(PlayerActivity.EXTRA_EPISODE, episode.n)
+            .putExtra(PlayerActivity.EXTRA_SERIES, series.id),
+    )
+}
+
+@Composable
+fun MashhadApp() {
+    val nav = rememberNavController()
+    val content: ContentState = viewModel()
+    val context = LocalContext.current
+    val store = App.store
+    val site = content.site
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route ?: "home"
+    val showTabs = route in tabs.map { it.route }
+
+    Scaffold(
+        containerColor = Ink,
+        bottomBar = {
+            if (showTabs) BottomTabs(nav, route)
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(bottom = if (showTabs) padding.calculateBottomPadding() else 0.dp)) {
+            when {
+                site == null && content.loading -> ai.mashhad.app.ui.LoadingState()
+                site == null -> ai.mashhad.app.ui.ErrorState(
+                    message = content.error ?: "لا يوجد اتصال",
+                    onRetry = { content.load(true) },
+                )
+                else -> NavHost(navController = nav, startDestination = "home") {
+                    composable("home") {
+                        HomeScreen(
+                            site = site,
+                            store = store,
+                            onOpenSeries = { nav.navigate("series/$it") },
+                            onPlay = { series, ep ->
+                                if (ep.locked && !store.isUnlocked(series.id, ep.n) && !store.vipActive) {
+                                    nav.navigate("paywall/${series.id}/${ep.n}")
+                                } else {
+                                    playEpisode(context, series, ep)
+                                }
+                            },
+                            onExplore = { nav.navigate("explore") },
+                            onRecharge = { nav.navigate("recharge") },
+                            onSearch = { nav.navigate("search") },
+                        )
+                    }
+                    composable("series/{id}") { entry ->
+                        val id = entry.arguments?.getString("id").orEmpty()
+                        val series = site.series.firstOrNull { it.id == id }
+                        if (series == null) {
+                            ai.mashhad.app.ui.ErrorState("لم نجد هذا المسلسل", onRetry = { nav.popBackStack() })
+                        } else {
+                            SeriesScreen(
+                                series = series,
+                                store = store,
+                                onBack = { nav.popBackStack() },
+                                onPlay = { ep ->
+                                    if (ep.locked && !store.isUnlocked(series.id, ep.n) && !store.vipActive) {
+                                        nav.navigate("paywall/${series.id}/${ep.n}")
+                                    } else {
+                                        playEpisode(context, series, ep)
+                                    }
+                                },
+                                onVip = { nav.navigate("recharge") },
+                                onRecharge = { nav.navigate("recharge") },
+                            )
+                        }
+                    }
+                    composable("explore") {
+                        ExploreScreen(
+                            series = site.series,
+                            onOpen = { nav.navigate("series/$it") },
+                            onSearch = { nav.navigate("search") },
+                            coin = store.coins,
+                            vip = store.vipActive,
+                            onRecharge = { nav.navigate("recharge") },
+                        )
+                    }
+                    composable("search") {
+                        SearchScreen(
+                            series = site.series,
+                            onOpen = { nav.navigate("series/$it") },
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+                    composable("recharge") {
+                        RechargeScreen(
+                            store = store,
+                            site = site,
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+                    composable("paywall/{id}/{n}") { entry ->
+                        val id = entry.arguments?.getString("id").orEmpty()
+                        val n = entry.arguments?.getString("n")?.toIntOrNull() ?: 1
+                        val series = site.series.firstOrNull { it.id == id }
+                        val ep = series?.episodes()?.firstOrNull { it.n == n }
+                        if (series == null || ep == null) {
+                            ai.mashhad.app.ui.ErrorState("الحلقة غير متوفرة", onRetry = { nav.popBackStack() })
+                        } else {
+                            PaywallScreen(
+                                series = series,
+                                episode = ep,
+                                store = store,
+                                onBack = { nav.popBackStack() },
+                                onUnlocked = { playEpisode(context, series, ep) },
+                                onVip = { nav.navigate("recharge") },
+                            )
+                        }
+                    }
+                    composable("me") {
+                        AccountScreen(
+                            store = store,
+                            site = site,
+                            onLibrary = { nav.navigate("library") },
+                            onRecharge = { nav.navigate("recharge") },
+                            onAdmin = { nav.navigate("admin") },
+                        )
+                    }
+                    composable("library") {
+                        LibraryScreen(
+                            site = site,
+                            store = store,
+                            onOpen = { nav.navigate("series/$it") },
+                            onPlay = { series, ep -> playEpisode(context, series, ep) },
+                            onExplore = { nav.navigate("explore") },
+                        )
+                    }
+                    composable("admin") {
+                        AdminRoot(
+                            site = site,
+                            onBack = { nav.popBackStack() },
+                            onSiteChanged = { content.load(true) },
+                        )
+                    }
                 }
             }
-        })
-        box.addView(TextView(this).apply {
-            text = "يُحفظ الرابط في التطبيق، ويفتح تلقائيًا في كل مرة."
-            setTextColor(Color.parseColor("#6E6E7A"))
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
-        })
-        return box
-    }
-
-    private fun showLoading() {
-        errorView.visibility = View.GONE
-        webView.visibility = View.GONE
-        loadingView.visibility = View.VISIBLE
-    }
-
-    private fun showWebView() {
-        loadingView.visibility = View.GONE
-        errorView.visibility = View.GONE
-        webView.visibility = View.VISIBLE
-    }
-
-    private fun showError(message: String) {
-        errorMessage.text = message
-        if (urlField.text.isNullOrBlank()) urlField.setText(savedUrl())
-        urlField.setSelection(urlField.text.length)
-        loadingView.visibility = View.GONE
-        webView.visibility = View.GONE
-        errorView.visibility = View.VISIBLE
-    }
-
-    // ---------------------------------------------------------------- التحميل
-
-    private fun openSite(url: String) {
-        prefs.edit().putString(KEY_SITE_URL, url).apply()
-        currentHost = Uri.parse(url).host
-        pageLoaded = false
-        loadFailed = false
-        showLoading()
-        webView.loadUrl(url)
-        startWatchdog()
-    }
-
-    private fun startWatchdog() {
-        val token = ++loadToken
-        webView.postDelayed({
-            if (token == loadToken && !pageLoaded && !loadFailed) {
-                loadFailed = true
-                showError("تأخر تحميل الموقع. تحقّق من الرابط واتصال الإنترنت ثم أعد المحاولة.")
-            }
-        }, LOAD_TIMEOUT_MS)
-    }
-
-    private fun savedUrl(): String =
-        prefs.getString(KEY_SITE_URL, null)?.trim().orEmpty()
-            .ifBlank { BuildConfig.SITE_URL.trim() }
-
-    private fun normalizeUrl(raw: String): String? {
-        var value = raw.trim()
-        if (value.isEmpty()) return null
-        if (!value.startsWith("http://") && !value.startsWith("https://")) {
-            value = "https://$value"
-        }
-        val parsed = runCatching { Uri.parse(value) }.getOrNull() ?: return null
-        val host = parsed.host ?: return null
-        val scheme = parsed.scheme ?: return null
-        if (scheme != "http" && scheme != "https") return null
-        if (host.isBlank()) return null
-        return value
-    }
-
-    private fun openExternally(uri: Uri): Boolean {
-        val scheme = uri.scheme ?: return false
-        if (scheme != "http" && scheme != "https") return false
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-        return true
-    }
-
-    private fun watchConnectivity() {
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onLost(network: Network) = runOnUiThread {
-                if (!pageLoaded) showError("لا يوجد اتصال بالإنترنت. سيُعاد المحاولة عند عودة الشبكة.")
-            }
-
-            override fun onAvailable(network: Network) = runOnUiThread {
-                if (pageLoaded || loadingView.visibility == View.VISIBLE) return@runOnUiThread
-                val url = savedUrl()
-                if (url.isNotBlank()) openSite(url)
-            }
-        }
-        networkCallback = callback
-        runCatching { cm.registerDefaultNetworkCallback(callback) }
-    }
-
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
-
-    override fun onBackPressed() {
-        if (webView.visibility == View.VISIBLE && webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            super.onBackPressed()
         }
     }
+}
 
-    override fun onDestroy() {
-        networkCallback?.let { callback ->
-            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
-        }
-        webView.destroy()
-        super.onDestroy()
-    }
-
-    inner class NativeBridge {
-        @JavascriptInterface
-        fun isNative(): Boolean = true
-
-        @JavascriptInterface
-        fun play(url: String, title: String, episode: Int) {
-            if (!isPlayableUrl(url)) return
-            runOnUiThread {
-                startActivity(
-                    Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                        putExtra(PlayerActivity.EXTRA_URL, url)
-                        putExtra(PlayerActivity.EXTRA_TITLE, title)
-                        putExtra(PlayerActivity.EXTRA_EPISODE, episode)
-                    },
+@Composable
+private fun BottomTabs(nav: NavHostController, current: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Surface1.copy(alpha = 0.97f))
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEach { tab ->
+            val selected = current == tab.route
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (!selected) nav.navigate(tab.route) {
+                            popUpTo("home") { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    tab.icon,
+                    tab.label,
+                    tint = if (selected) Rose else Muted,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    tab.label,
+                    fontFamily = Cairo,
+                    fontSize = 10.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) RoseSoft else Muted,
                 )
             }
         }
-
-        @JavascriptInterface
-        fun prefetch(url: String) {
-            if (!isPlayableUrl(url)) return
-            EpisodePrefetch.enqueue(this@MainActivity, url)
-        }
-
-        private fun isPlayableUrl(url: String): Boolean {
-            val isHttp = url.startsWith("https://") ||
-                (url.startsWith("http://") && BuildConfig.DEBUG)
-            val hasVideoExtension = url.substringBefore('?').let { path ->
-                path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".m3u8") ||
-                    path.endsWith(".mpd")
-            }
-            return isHttp && hasVideoExtension
-        }
-    }
-
-    companion object {
-        private const val PREFS_NAME = "mashhad"
-        private const val KEY_SITE_URL = "site_url"
-        private const val LOAD_TIMEOUT_MS = 15_000L
     }
 }

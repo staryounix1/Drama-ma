@@ -1,38 +1,39 @@
-# تطبيق مشهد لأندرويد (ExoPlayer)
+# تطبيق مشهد لأندرويد
 
-غلاف أصلي لواجهة الموقع مع مشغّل ExoPlayer للحلقات.
+تطبيق أصلي بـ Kotlin + Jetpack Compose (لا WebView)، يقرأ كتالوج الموقع من
+`/api/site` ويعرضه بواجهة عربية RTL، وفيه لوحة تحكم أصلية للمحتوى.
 
 ## ما فيه
 
-- `MainActivity`: WebView يفتح رابط الموقع.
-  - أثناء التحميل تظهر شاشة انتظار، ولا تبقى الشاشة سوداء أبدًا.
-  - إن كان `SITE_URL` فارغًا أو فشل التحميل أو تجاوز 15 ثانية، تظهر شاشة فيها حقل
-    لإدخال الرابط؛ يُحفظ في `SharedPreferences` ويُفتح تلقائيًا في كل تشغيل لاحق.
-  - إعادة المحاولة تلقائيًا عند عودة الشبكة.
-- `NativeBridge`: جسر `window.MashhadNative` الذي يستدعيه مشغّل الويب
-  (`src/lib/native-player.ts`). يقبل فقط روابط https بامتداد فيديو معروف.
-- `PlayerActivity`: ExoPlayer مع:
-  - ضبط المخزن المؤقت: 30 ثانية كحد أدنى، 60 كحد أقصى، بدء التشغيل بعد 1.5 ثانية،
-    وبعد إعادة التخزين 3 ثوانٍ (`DefaultLoadControl`).
-  - تخزين مؤقت على القرص بحد 700 ميغابايت مع إخلاء LRU (`PlayerCache`)، فيعمل
-    المحتوى المشاهَد سابقًا دون اتصال.
-  - إعادة محاولة تصاعدية (1s, 2s, 4s) حتى 3 مرات عند أخطاء الشبكة، واستئناف
-    تلقائي عند عودة الاتصال (`ConnectivityManager`).
-- `EpisodePrefetch`: تحميل مسبق صامت للحلقة التالية في الذاكرة نفسها.
+- **البيانات** (`data/`): نماذج مطابقة لعقد الموقع (`SiteData`, `Series`,
+  `EpisodeVideo`…) عبر kotlinx.serialization، و`SiteRepository` يقرأ
+  `https://drama-ma.vercel.app/api/site` ويحفظ آخر نسخة محليًا للعمل دون اتصال.
+- **حالة المستخدم** (`UserStore`): العملات، الحلقات المفتوحة، المفضلة، سجل
+  المشاهدة وVIP — محفوظة في SharedPreferences على الجهاز.
+- **شاشات الزائر** (`ui/viewer/`): الرئيسية، تفاصيل المسلسل، الاستكشاف، البحث،
+  متجر العملات وVIP، صفحة قفل الحلقة (paywall)، الحساب، والمكتبة.
+- **لوحة التحكم** (`admin/`): دخول بكلمة مرور الإدارة عبر
+  `/api/admin/login` (كوكي `mashhad_admin`)، ثم الاستوديو، رفع حلقة، إدارة
+  الحلقات (نشر/حذف)، ومنشئ الإشعارات. الحفظ عبر `/api/admin/site` إلى مسودة
+  الموقع، مع زري «نشر» و«تجاهل».
+- **المشغّل** (`PlayerActivity`): ExoPlayer مع ضبط المخزن المؤقت، تخزين قرصي
+  700 ميغابايت، وإعادة محاولة عند انقطاع الشبكة. يسجّل موضع المشاهدة في
+  `UserStore` عند الخروج من الشاشة.
 
 ## البناء
 
 ```bash
-export ANDROID_HOME=$HOME/android-sdk
-export PATH=$HOME/gradle-8.9/bin:$PATH
+export ANDROID_HOME=/vercel/android-sdk
 cd android
-gradle assembleDebug   # الحزمة: app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug   # الحزمة: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## رابط الموقع
+`SITE_URL` في `app/build.gradle.kts` هو النطاق المنشور
+(`https://drama-ma.vercel.app`). غيّره لإشارة التطبيق إلى نطاق آخر.
 
-`SITE_URL` في `app/build.gradle.kts` مضبوط على النطاق المنشور
-(`https://drama-ma.vercel.app`) فيفتح التطبيق الموقع مباشرة. إن أردت تركه فارغًا
-ليطلب الرابط مرة واحدة ويحفظه، أفرغ `buildConfigField` ثم أعد البناء.
+## حدود معروفة
 
-قبل `assembleRelease` أضف توقيع الإصدار في `signingConfigs`.
+- المدفوعات غير مفعّلة: باقات العملات وخطط VIP تجريبية وتُضاف محليًا.
+- تعديلات اللوحة تُحفظ في ملفات الموقع؛ على Vercel الإنتاج نظام الملفات
+  للقراءة فقط، فتثبت في المعاينة/التطوير حتى تُنقل البيانات إلى Supabase.
+- قبل `assembleRelease` أضف توقيع الإصدار في `signingConfigs`.

@@ -10,4 +10,5 @@ next-env.d.ts
 npm-debug.log*
 android/.gradle/
 android/.kotlin/
+android/local.properties
 .mlai/browser/
