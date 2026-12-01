@@ -1,0 +1,16 @@
+{
+  // عامل واحد: يوقّع روابط رفع R2 للمشرفين فقط.
+  // الأسرار تُرفع مع العامل ولا تُكتب هنا:
+  //   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, SUPABASE_PUBLISHABLE_KEY
+  "name": "mashhad-r2-upload",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "vars": {
+    "R2_ACCOUNT_ID": "b62ec20bd28ab67e22805b6b4d773a3f",
+    "R2_BUCKET": "drama-ma",
+    "R2_PUBLIC_BASE": "https://pub-fe3b2b2150384eada52726f605c5e497.r2.dev",
+    "SUPABASE_URL": "https://tylhuejvokdhuxejoqhl.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": ""
+  }
+}

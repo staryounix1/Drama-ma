@@ -156,6 +156,17 @@ object Cloud {
         callObject("/auth/v1/recover", buildJsonObject { put("email", email.trim()) })
     }
 
+    /**
+     * رمز وصول صالح لطلبات الخدمات الأخرى (مثل عامل رفع R2).
+     * [renew] يجدّد الرمز قسرًا بعد 401 من الخدمة.
+     */
+    suspend fun validAccessToken(renew: Boolean = false): String? {
+        val current = session ?: return null
+        if (!renew) return current.accessToken
+        refreshTokens()
+        return session?.accessToken
+    }
+
     suspend fun refreshProfile() {
         if (session == null) return
         val first = runCatching { loadProfile() }

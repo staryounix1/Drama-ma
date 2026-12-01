@@ -77,6 +77,7 @@ import ai.mashhad.app.data.AdminSnapshot
 import ai.mashhad.app.data.Announcement
 import ai.mashhad.app.data.App
 import ai.mashhad.app.data.EpisodeVideo
+import ai.mashhad.app.data.R2Upload
 import ai.mashhad.app.data.Series
 import ai.mashhad.app.data.SiteData
 import ai.mashhad.app.data.UserStore
@@ -1009,6 +1010,9 @@ private fun AdminUpload(
     var probe by remember { mutableStateOf<VideoProbe?>(null) }
     var probing by remember { mutableStateOf(false) }
     var forceSave by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf<Float?>(null) }
+    var uploadError by remember { mutableStateOf<String?>(null) }
+    var cancelUpload by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1150,6 +1154,81 @@ private fun AdminUpload(
                                 forceSave = false
                             }
                         }
+                        if (R2Upload.configured) {
+                            Spacer(Modifier.height(10.dp))
+                            val progress = uploading
+                            if (progress != null) {
+                                Text(
+                                    "جارٍ الرفع إلى R2… ${(progress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Fg,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.1f)),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.horizontalGradient(listOf(Rose, RoseSoft))),
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                GhostButton("إلغاء الرفع", Modifier.fillMaxWidth()) { cancelUpload = true }
+                            } else {
+                                PrimaryButton("رفع إلى R2", Modifier.fillMaxWidth()) {
+                                    uploadError = null
+                                    cancelUpload = false
+                                    uploading = 0f
+                                    scope.launch {
+                                        val file = File(src.removePrefix("file://"))
+                                        try {
+                                            val publicUrl = R2Upload.upload(
+                                                file = file,
+                                                seriesId = seriesId,
+                                                episodeNumber = number.toIntOrNull() ?: 1,
+                                                onProgress = { p -> uploading = p },
+                                                isCancelled = { cancelUpload },
+                                            )
+                                            src = publicUrl
+                                            probe = null
+                                            forceSave = false
+                                            localName = ""
+                                            localSize = 0L
+                                            localSeconds = 0
+                                            // الرابط العام يكفي للتشغيل: نحرّر مساحة الجهاز.
+                                            if (file.absolutePath.startsWith(context.filesDir.absolutePath)) file.delete()
+                                            probing = true
+                                            probe = probeVideo(publicUrl)
+                                            probing = false
+                                        } catch (e: Exception) {
+                                            uploadError = when {
+                                                cancelUpload -> "أُلغي الرفع"
+                                                else -> e.message?.takeIf { it.isNotBlank() } ?: "تعذّر الرفع إلى R2"
+                                            }
+                                        } finally {
+                                            uploading = null
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "يُرفع الملف إلى R2 ويصبح رابطًا عامًا يعمل على كل الأجهزة.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Muted,
+                                )
+                            }
+                            if (uploadError != null) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(uploadError.orEmpty(), color = RoseSoft, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                     else -> {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -1175,7 +1254,11 @@ private fun AdminUpload(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "لا يوجد ترميز أو DRM على خادم: الملف يُحفظ داخل التطبيق ويُشغَّل محليًا على هذا الجهاز.",
+                    if (R2Upload.configured) {
+                        "الرفع إلى R2 يمنح الحلقة رابطًا عامًا، والنسخة المحلية تبقى بديلًا عند فشل الرفع."
+                    } else {
+                        "لا يوجد ترميز أو DRM على خادم: الملف يُحفظ داخل التطبيق ويُشغَّل محليًا على هذا الجهاز."
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = Muted,
                 )

@@ -13,8 +13,8 @@ android {
         applicationId = "ai.mashhad.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.2.2"
+        versionCode = 11
+        versionName = "2.3.1"
 
         buildConfigField(
             "String",
@@ -25,6 +25,11 @@ android {
             "String",
             "SUPABASE_PUBLISHABLE_KEY",
             "\"${System.getenv("SUPABASE_PUBLISHABLE_KEY_2") ?: System.getenv("SUPABASE_PUBLISHABLE_KEY") ?: ""}\"",
+        )
+        buildConfigField(
+            "String",
+            "R2_UPLOAD_ENDPOINT",
+            "\"${System.getenv("R2_UPLOAD_ENDPOINT") ?: ""}\"",
         )
     }
 
