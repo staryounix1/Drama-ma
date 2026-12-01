@@ -1,0 +1,18 @@
+# Supabase CLI project link for the Mashhad app.
+# Migrations live in ./migrations and are applied with:
+#   supabase link --project-ref <ref> && supabase db push
+project_id = "tylhuejvokdhuxejoqhl"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[studio]
+enabled = false

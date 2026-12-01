@@ -46,13 +46,41 @@ src/app/api/…          /api/site العام و/admin API
 src/components/Player.tsx   المشغّل
 src/lib/data.ts        كتالوج المسلسلات الأولي وأنواعه (14 مسلسلًا، 18–42 حلقة)
 src/lib/site.ts        أنواع المحتوى والإعدادات والقيم الافتراضية
-src/lib/server/content.ts   قراءة/كتابة data/site.json
+src/lib/server/content.ts   قراءة/كتابة المحتوى: Supabase أولًا ثم data/site.json
+src/lib/server/supabase.ts  عميل PostgREST صغير للخادم (URL + مفتاح سري)
 src/lib/content-client.tsx  مزوّد المحتوى للواجهة
 src/lib/store.tsx      العملات، الفتح، المحفوظات، السجل، VIP
 data/site.json         محتوى الموقع الحالي (يُنشأ تلقائيًا عند أول حفظ)
 public/demo/           مقاطع فيديو اختبارية عمودية (مولّدة بـ ffmpeg)
 public/fonts/          خط Cairo
 ```
+
+## Supabase
+
+المشروع: `tylhuejvokdhuxejoqhl` (مثبّت في `supabase/config.toml`). المخطط في `supabase/migrations/`، والزرع من `data/site.json` عبر `scripts/apply-supabase.mjs`.
+كل جداول التطبيق تبدأ بـ`mashhad_` (`mashhad_series`, `mashhad_episodes`, `mashhad_profiles`, …).
+
+المتغيرات (تُضبط في Vault ثم في مشروع Vercel، ولا تُكتب قيمها في المستودع):
+
+- `SUPABASE_URL` — عنوان المشروع؛ إن غاب يُبنى من `supabase/config.toml`
+- `SUPABASE_SECRET_KEY` — المفتاح السرّي للخادم فقط (يتجاوز RLS)؛ السكربت يجرّب `_2` أيضًا
+- `SUPABASE_PUBLISHABLE_KEY` — المفتاح العام للواجهة والتطبيق
+- `SUPABASE_JWKS_URL` — للتحقق من توكنات الدخول
+
+```bash
+node scripts/apply-supabase.mjs             # ينشئ الجداول ثم يزرع المحتوى
+node scripts/apply-supabase.mjs --seed-only # زرع فقط بعد تطبيق المخطط من SQL Editor
+```
+
+إنشاء الجداول يحتاج صلاحية إدارة: `SUPABASE_ACCESS_TOKEN` (`sbp_…`) أو
+`SUPABASE_DB_URL` (سلسلة اتصال Postgres)، أو لصق ملف الترحيل في SQL Editor ثم `--seed-only`.
+
+### مصدر المحتوى
+
+صفّ واحد في `mashhad_content` (id = 1) يحمل المستند كاملًا: `site` هو المنشور، و`draft` مسودة لوحة التحكم.
+`src/lib/server/content.ts` يقرأ ويكتب там أولًا، ولا يعود إلى `data/site.json` إلا إذا غاب الجدول أو
+رُفض المفتاح — لذلك يعمل الموقع قبل إنشاء الجداول وبعدها دون أي تغيير في الصفحات أو لوحة التحكم.
+التطبيق يقرأ نفس المحتوى عبر `/api/site`.
 
 ## ملاحظات
 
