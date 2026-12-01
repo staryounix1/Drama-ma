@@ -1,5 +1,10 @@
 package ai.mashhad.app.admin
 
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,10 +34,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
@@ -56,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,7 +100,10 @@ import ai.mashhad.app.ui.theme.RoseSoft
 import ai.mashhad.app.ui.theme.Surface1
 import ai.mashhad.app.ui.theme.Surface2
 import ai.mashhad.app.ui.theme.Violet
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -248,6 +261,7 @@ fun AdminRoot(
                             message,
                         )
                     },
+                    onClose = { tab = 2 },
                 )
                 2 -> AdminEpisodes(
                     site = current,
@@ -271,6 +285,7 @@ fun AdminRoot(
                             "حُذفت الحلقة $n",
                         )
                     },
+                    onGoUpload = { tab = 1 },
                 )
                 else -> AdminNotifications(
                     site = current,
@@ -542,7 +557,14 @@ private fun AdminField(
 }
 
 @Composable
-private fun KpiCard(value: String, label: String, tint: Color, modifier: Modifier = Modifier) {
+private fun KpiCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    value: String,
+    label: String,
+    sub: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier
             .clip(RoundedCornerShape(18.dp))
@@ -550,9 +572,18 @@ private fun KpiCard(value: String, label: String, tint: Color, modifier: Modifie
             .border(1.dp, Line, RoundedCornerShape(18.dp))
             .padding(14.dp),
     ) {
-        Text(value, fontFamily = Cairo, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = tint)
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp)) }
+        Spacer(Modifier.height(10.dp))
+        Text(value, fontFamily = Cairo, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = Fg)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Fg, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall)
+        Text(sub, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -570,25 +601,96 @@ private fun AdminDashboard(
     val drafts = allVideos.count { it.second.draft }
     val scheduled = allVideos.count { !it.second.publishAt.isNullOrBlank() }
     val published = site.series.count { it.published != false }
+    val live = allVideos.count { it.second.draft != true }
+    val totalViews = site.series.sumOf { it.views }
+    val topSeries = site.series.sortedByDescending { it.views }.take(5)
+    val maxTopViews = topSeries.maxOfOrNull { it.views }?.coerceAtLeast(1) ?: 1
+    val maxPack = site.packs.maxOfOrNull { it.coins + it.bonus }?.coerceAtLeast(1) ?: 1
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("${site.series.size}", "مسلسل", Heading, Modifier.weight(1f))
-                KpiCard("$published", "منشور", Green, Modifier.weight(1f))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF2A1020), Surface1, Color(0xFF141020))))
+                    .border(1.dp, Rose.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Rose.copy(alpha = 0.16f))
+                            .clickable(onClick = onGoNotifications),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Filled.Notifications, null, tint = RoseSoft, modifier = Modifier.size(18.dp)) }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("استوديو الإدارة والمراقبة", style = MaterialTheme.typography.titleLarge, color = Heading)
+                        Text(
+                            "لوحة التحكم التنفيذية لمكتبة مشهد",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Muted,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Surface2)
+                            .clickable(onClick = onRefresh),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Filled.Settings, null, tint = Fg, modifier = Modifier.size(18.dp)) }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(Green))
+                    Spacer(Modifier.width(6.dp))
+                    Text("التخزين المحلي متصل", style = MaterialTheme.typography.labelSmall, color = Fg)
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Gold.copy(alpha = 0.14f))
+                            .border(1.dp, Gold.copy(alpha = 0.4f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text("مشرف معتمد", fontSize = 9.sp, fontFamily = Cairo, color = Gold)
+                    }
+                }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("$drafts", "حلقة مسودة", Gold, Modifier.weight(1f))
-                KpiCard("$scheduled", "حلقة مجدولة", Violet, Modifier.weight(1f))
+                KpiCard(
+                    Icons.Filled.Star, "${site.series.size}", "المكتبة", "$published منشور", Heading,
+                    Modifier.weight(1f),
+                )
+                KpiCard(
+                    Icons.Filled.Visibility, "$live", "حلقات مباشرة", "${allVideos.size} فيديو", Green,
+                    Modifier.weight(1f),
+                )
             }
         }
         item {
-            Text("إجراءات سريعة", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KpiCard(
+                    Icons.Filled.Edit, "$drafts", "مسودات معلّقة", "$scheduled مجدولة", Gold,
+                    Modifier.weight(1f),
+                )
+                KpiCard(
+                    Icons.Filled.Bolt, formatViews(totalViews), "مشاهدة", "إجمالي المكتبة", Violet,
+                    Modifier.weight(1f),
+                )
+            }
+        }
+        item {
+            Text("إجراءات الإشراف", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -603,22 +705,135 @@ private fun AdminDashboard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Bolt, null, tint = Gold, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("العملات و VIP", style = MaterialTheme.typography.titleMedium, color = Gold)
+                    Text("تدفق العملات", style = MaterialTheme.typography.titleMedium, color = Gold)
+                    Spacer(Modifier.weight(1f))
+                    Text("${site.packs.size} باقة", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
+                if (site.packs.isEmpty()) {
+                    Text("لا باقات معرّفة في الكتالوج.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                } else {
+                    site.packs.sortedByDescending { it.coins + it.bonus }.take(4).forEach { pack ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                            Text(
+                                "${pack.coins + pack.bonus} عملة",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Fg,
+                                modifier = Modifier.width(86.dp),
+                            )
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f)),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(((pack.coins + pack.bonus).toFloat() / maxPack).coerceIn(0.04f, 1f))
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.horizontalGradient(listOf(Gold, Color(0xFFFFE08A)))),
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (pack.price > 0) "${pack.price.toInt()} ج.م" else "مجانية",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Muted,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("${site.packs.size}", style = MaterialTheme.typography.headlineSmall)
-                        Text("باقة عملات", style = MaterialTheme.typography.labelSmall)
-                    }
-                    Column(Modifier.weight(1f)) {
                         Text("${site.plans.size}", style = MaterialTheme.typography.headlineSmall)
-                        Text("خطة VIP", style = MaterialTheme.typography.labelSmall)
+                        Text("خطة VIP", style = MaterialTheme.typography.labelSmall, color = Muted)
                     }
                     Column(Modifier.weight(1f)) {
                         Text("${site.settings.startingCoins}", style = MaterialTheme.typography.headlineSmall)
-                        Text("رصيد البداية", style = MaterialTheme.typography.labelSmall)
+                        Text("رصيد البداية", style = MaterialTheme.typography.labelSmall, color = Muted)
                     }
+                    Column(Modifier.weight(1f)) {
+                        Text("${site.settings.dailyReward}", style = MaterialTheme.typography.headlineSmall)
+                        Text("مكافأة الحضور", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    }
+                }
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("المدفوعات والإيرادات", style = MaterialTheme.typography.titleMedium, color = Fg)
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Muted.copy(alpha = 0.12f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) { Text("غير متاح", fontSize = 9.sp, fontFamily = Cairo, color = Muted) }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "لا بوابة دفع مدمجة في هذا الإصدار، فلا توجد إيرادات أو مشتركون حقيقيون لعرضهم. الباقات والأسعار تُدار في الكتالوج فقط.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                )
+            }
+        }
+        item {
+            Text("ترتيب TOP", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth(), radius = 20) {
+                topSeries.forEachIndexed { index, series ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 5.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(if (index == 0) Gold.copy(alpha = 0.2f) else Surface2),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${index + 1}",
+                                fontSize = 10.sp,
+                                fontFamily = Cairo,
+                                color = if (index == 0) Gold else Muted,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            series.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Fg,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(formatViews(series.views), style = MaterialTheme.typography.labelSmall, color = Muted)
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth((series.views.toFloat() / maxTopViews).coerceIn(0.04f, 1f))
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(Rose, RoseSoft))),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
         }
@@ -730,7 +945,10 @@ private fun SeriesRow(series: Series, onTogglePublish: () -> Unit, onMoveUp: () 
 private fun AdminUpload(
     site: SiteData,
     onSave: (String, EpisodeVideo, String) -> Unit,
+    onClose: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var seriesId by rememberSaveable { mutableStateOf(site.series.firstOrNull()?.id ?: "") }
     var number by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
@@ -742,6 +960,33 @@ private fun AdminUpload(
     var vip by rememberSaveable { mutableStateOf(false) }
     var publishNow by rememberSaveable { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
+    var localName by rememberSaveable { mutableStateOf("") }
+    var localSize by rememberSaveable { mutableStateOf(0L) }
+    var localSeconds by rememberSaveable { mutableStateOf(0) }
+    var copying by remember { mutableStateOf<Float?>(null) }
+    var pickError by remember { mutableStateOf<String?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                copying = 0f
+                pickError = null
+                val previous = src.removePrefix("file://")
+                try {
+                    val (file, seconds) = copyPickedVideo(context, uri) { p -> copying = p }
+                    if (previous.startsWith(context.filesDir.absolutePath)) File(previous).delete()
+                    src = "file://${file.absolutePath}"
+                    localName = file.name.substringAfter('-')
+                    localSize = file.length()
+                    localSeconds = seconds
+                    if (seconds > 0) duration = seconds.toString()
+                } catch (e: Exception) {
+                    pickError = e.message?.takeIf { it.isNotBlank() } ?: "تعذّر نسخ الملف إلى التطبيق"
+                }
+                copying = null
+            }
+        }
+    }
 
     val selected = site.series.firstOrNull { it.id == seriesId }
     val suggestions = listOf(
@@ -756,12 +1001,141 @@ private fun AdminUpload(
         modifier = Modifier.fillMaxSize().imePadding(),
     ) {
         item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("رفع حلقة جديدة", style = MaterialTheme.typography.headlineSmall, color = Heading)
+                    Text(
+                        "استوديو المبدعين — أضف الحلقة إلى مسلسل قائم",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Muted,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Surface2)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Close, "إغلاق", tint = Muted, modifier = Modifier.size(16.dp)) }
+            }
+        }
+        item {
             GlassCard(Modifier.fillMaxWidth(), radius = 20) {
-                Text("الحلقة الجديدة", style = MaterialTheme.typography.headlineSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("ملف الفيديو", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Rose.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) { Text("رفع حقيقي", fontSize = 9.sp, fontFamily = Cairo, color = RoseSoft) }
+                }
+                Spacer(Modifier.height(10.dp))
+                when {
+                    copying != null -> {
+                        val progress = copying ?: 0f
+                        Text(
+                            "جارٍ نسخ الملف إلى مجلد التطبيق… ${(progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Fg,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.1f)),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.horizontalGradient(listOf(Rose, RoseSoft))),
+                            )
+                        }
+                    }
+                    src.startsWith("file://") -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Green.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Filled.Check, null, tint = Green, modifier = Modifier.size(18.dp)) }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    localName.ifBlank { "ملف الفيديو" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    buildString {
+                                        if (localSize > 0) append("${"%.1f".format(localSize / 1048576f)} م.ب")
+                                        if (localSeconds > 0) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("%d:%02d".format(localSeconds / 60, localSeconds % 60))
+                                        }
+                                    }.ifBlank { "ملف محلي جاهز" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Muted,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GhostButton("استبدال الملف", Modifier.weight(1f)) { filePicker.launch(arrayOf("video/*")) }
+                            GhostButton("حذف", Modifier.weight(1f)) {
+                                val old = src.removePrefix("file://")
+                                if (old.startsWith(context.filesDir.absolutePath)) File(old).delete()
+                                src = ""
+                                localName = ""
+                                localSize = 0L
+                                localSeconds = 0
+                            }
+                        }
+                    }
+                    else -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.Upload, null, tint = RoseSoft, modifier = Modifier.size(28.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Text("اختر فيديو من جهازك", style = MaterialTheme.typography.titleSmall, color = Fg)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "MP4 أو MKV — يُنسخ الملف إلى التطبيق وتُقرأ مدته تلقائيًا",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Muted,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            PrimaryButton("اختيار فيديو", Modifier.fillMaxWidth()) {
+                                filePicker.launch(arrayOf("video/*"))
+                            }
+                        }
+                    }
+                }
+                if (pickError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(pickError.orEmpty(), color = RoseSoft, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "أضف الحلقة إلى مسلسل قائم، وستظهر وفق الجدولة التي تحددها.",
-                    style = MaterialTheme.typography.bodySmall,
+                    "لا يوجد ترميز أو DRM على خادم: الملف يُحفظ داخل التطبيق ويُشغَّل محليًا على هذا الجهاز.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
                 )
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth(), radius = 20) {
+                Text("بيانات الحلقة", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(12.dp))
                 Box(
                     Modifier
@@ -914,12 +1288,13 @@ private fun AdminEpisodes(
     site: SiteData,
     onPublishEpisode: (String, Int) -> Unit,
     onDeleteEpisode: (String, Int) -> Unit,
+    onGoUpload: () -> Unit,
 ) {
     var filter by rememberSaveable { mutableStateOf("الكل") }
     var seriesFilter by rememberSaveable { mutableStateOf("") }
     val rows = site.series.flatMap { s -> s.videos.map { s to it } }
-    val filtered = rows.filter { (_, v) ->
-        (seriesFilter.isEmpty() || true) &&
+    val filtered = rows.filter { (s, v) ->
+        (seriesFilter.isEmpty() || s.id == seriesFilter || s.title == seriesFilter) &&
             when (filter) {
                 "مسودات" -> v.draft
                 "مجدولة" -> !v.publishAt.isNullOrBlank()
@@ -929,16 +1304,68 @@ private fun AdminEpisodes(
     }
     val scheduled = rows.count { !it.second.publishAt.isNullOrBlank() }
     val drafts = rows.count { it.second.draft }
+    val publishedCount = rows.count { !it.second.draft && it.second.publishAt.isNullOrBlank() }
+    val grouped = filtered
+        .sortedByDescending { it.second.publishAt.orEmpty() }
+        .groupBy { it.second.publishAt?.take(10)?.takeIf { d -> d.isNotBlank() } ?: "بدون جدولة" }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Rose.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) { Text("استوديو المبدعين • البث والجدولة", fontSize = 9.sp, fontFamily = Cairo, color = RoseSoft) }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Gold.copy(alpha = 0.14f))
+                            .border(1.dp, Gold.copy(alpha = 0.35f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) { Text("إدارة المحتوى", fontSize = 9.sp, fontFamily = Cairo, color = Gold) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("الحلقات والجدولة", style = MaterialTheme.typography.headlineSmall, color = Heading)
+                Text(
+                    "أدر ما يُنشر ومتى — من مكتبتك أو من ملفاتك المحلية.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
+                )
+            }
+        }
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(listOf(Rose, Color(0xFFB32748))))
+                    .clickable(onClick = onGoUpload)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("رفع حلقة جديدة الآن", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text(
+                        "اختر ملف فيديو من جهازك وسجّل بيانات الحلقة",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+                Icon(Icons.Filled.Upload, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("${rows.size}", "فيديو", Heading, Modifier.weight(1f))
-                KpiCard("$drafts", "مسودة", Gold, Modifier.weight(1f))
-                KpiCard("$scheduled", "مجدول", Violet, Modifier.weight(1f))
+                KpiCard(Icons.Filled.Edit, "$drafts", "مسودة", "بانتظار النشر", Gold, Modifier.weight(1f))
+                KpiCard(Icons.Filled.Refresh, "$scheduled", "مجدول", "بموعد لاحق", Violet, Modifier.weight(1f))
+                KpiCard(Icons.Filled.Visibility, "$publishedCount", "منشور", "ظهر للزوار", Green, Modifier.weight(1f))
             }
         }
         item {
@@ -948,91 +1375,153 @@ private fun AdminEpisodes(
                 }
             }
         }
-        if (filtered.isEmpty()) {
-            item {
-                Text("لا حلقات في هذا التصنيف.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 20.dp))
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    Chip("كل المسلسلات", seriesFilter.isEmpty()) { seriesFilter = "" }
+                }
+                items(site.series) { s ->
+                    Chip(s.title, seriesFilter == s.id) {
+                        seriesFilter = if (seriesFilter == s.id) "" else s.id
+                    }
+                }
             }
         }
-        items(filtered) { (series, video) ->
-            val status = when {
-                video.draft -> "مسودة"
-                !video.publishAt.isNullOrBlank() -> "مجدولة"
-                else -> "منشورة"
+        if (filtered.isEmpty()) {
+            item {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(Icons.Filled.Edit, null, tint = Muted, modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("لا حلقات تطابق هذا الفلتر.", style = MaterialTheme.typography.bodySmall, color = Fg)
+                    Text(
+                        "غيّر المسلسل أو الحالة، أو ارفع حلقة جديدة.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Muted,
+                    )
+                }
             }
-            val tint = when (status) {
-                "مسودة" -> Gold
-                "مجدولة" -> Violet
-                else -> Green
+        }
+        grouped.forEach { (day, list) ->
+            item(key = "day-$day") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (day == "بدون جدولة") Muted else Rose))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (day == "بدون جدولة") "بدون جدولة" else "موعد النشر: $day",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Fg,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text("${list.size} حلقة", style = MaterialTheme.typography.labelSmall, color = Muted)
+                }
             }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Surface1)
-                    .border(1.dp, Line, RoundedCornerShape(16.dp))
-                    .padding(12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Surface2),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("${video.n}", fontFamily = Cairo, fontWeight = FontWeight.Bold, color = Fg)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(series.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            video.title ?: "الحلقة ${video.n}",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(tint.copy(alpha = 0.15f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) { Text(status, fontSize = 9.sp, fontFamily = Cairo, color = tint) }
-                    if (video.vipAccess) {
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.Bolt, null, tint = Gold, modifier = Modifier.size(14.dp))
-                    }
-                }
-                if (!video.publishAt.isNullOrBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("موعد النشر: ${video.publishAt}", style = MaterialTheme.typography.labelSmall, color = Muted)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (status != "منشورة") {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(Rose.copy(alpha = 0.16f))
-                                .clickable { onPublishEpisode(series.id, video.n) }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) { Text("نشر الآن", style = MaterialTheme.typography.labelMedium, color = RoseSoft) }
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(CircleShape)
-                            .background(Surface2)
-                            .clickable { onDeleteEpisode(series.id, video.n) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("حذف", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF9AA8)) }
-                }
+            items(list) { (series, video) ->
+                AdminEpisodeCard(
+                    seriesTitle = series.title,
+                    video = video,
+                    onPublish = { onPublishEpisode(series.id, video.n) },
+                    onDelete = { onDeleteEpisode(series.id, video.n) },
+                )
             }
         }
         item { Spacer(Modifier.height(18.dp)) }
+    }
+}
+
+@Composable
+private fun AdminEpisodeCard(
+    seriesTitle: String,
+    video: EpisodeVideo,
+    onPublish: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val status = when {
+        video.draft -> "مسودة"
+        !video.publishAt.isNullOrBlank() -> "مجدولة"
+        else -> "منشورة"
+    }
+    val tint = when (status) {
+        "مسودة" -> Gold
+        "مجدولة" -> Violet
+        else -> Green
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface1)
+            .border(1.dp, Line, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Surface2),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("${video.n}", fontFamily = Cairo, fontWeight = FontWeight.Bold, color = Fg)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(seriesTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    video.title ?: "الحلقة ${video.n}",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.15f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) { Text(status, fontSize = 9.sp, fontFamily = Cairo, color = tint) }
+            if (video.vipAccess) {
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Filled.Bolt, null, tint = Gold, modifier = Modifier.size(14.dp))
+            }
+        }
+        val facts = buildList {
+            if (!video.publishAt.isNullOrBlank()) add("موعد النشر: ${video.publishAt}")
+            video.duration?.let { add("المدة " + "%d:%02d".format(it / 60, it % 60)) }
+            add(if (video.src.startsWith("file://")) "ملف محلي" else "رابط")
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(facts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = Muted)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (status != "منشورة") {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(Rose.copy(alpha = 0.16f))
+                        .clickable(onClick = onPublish)
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("نشر الآن", style = MaterialTheme.typography.labelMedium, color = RoseSoft) }
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(Surface2)
+                    .clickable(onClick = onDelete)
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("حذف", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF9AA8)) }
+        }
     }
 }
 
@@ -1070,11 +1559,57 @@ private fun AdminNotifications(
 
     val templates = site.templates
     val selectedSeries = site.series.firstOrNull { it.id == seriesId }
+    val totalAudience = site.series.sumOf { it.views }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item {
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Rose.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) { Text("استوديو المبدعين • الإشعارات", fontSize = 9.sp, fontFamily = Cairo, color = RoseSoft) }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Gold.copy(alpha = 0.14f))
+                            .border(1.dp, Gold.copy(alpha = 0.35f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) { Text("بانر داخلي", fontSize = 9.sp, fontFamily = Cairo, color = Gold) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("إشعار الحلقة", style = MaterialTheme.typography.headlineSmall, color = Heading)
+                Text(
+                    if (selectedSeries != null) {
+                        "إشعار فوري للحلقة $episode — ${selectedSeries.title}"
+                    } else {
+                        "إشعار عام يظهر أعلى الشاشة الرئيسية للمشاهدين"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
+                )
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassCard(Modifier.weight(1f), radius = 16) {
+                    Text(formatViews(totalAudience), style = MaterialTheme.typography.headlineSmall, color = Fg)
+                    Text("إجمالي الجمهور", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("مشاهدات المكتبة", style = MaterialTheme.typography.labelSmall, color = Green)
+                }
+                GlassCard(Modifier.weight(1f), radius = 16) {
+                    Text("—", style = MaterialTheme.typography.headlineSmall, color = Muted)
+                    Text("مشتركو VIP", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("غير متاح", style = MaterialTheme.typography.labelSmall, color = Muted)
+                }
+            }
+        }
         item {
             Column(
                 Modifier
@@ -1095,16 +1630,33 @@ private fun AdminNotifications(
                     Spacer(Modifier.width(8.dp))
                     Text("مشهد · الآن", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
                     Spacer(Modifier.weight(1f))
-                    Text("معاينة", style = MaterialTheme.typography.labelSmall)
+                    Text("معاينة", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Rose.copy(alpha = 0.22f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) { Text("أولوية قصوى", fontSize = 8.sp, fontFamily = Cairo, color = RoseSoft) }
+                    if (vipOnly) {
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Gold.copy(alpha = 0.22f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) { Text("مشتركو VIP", fontSize = 8.sp, fontFamily = Cairo, color = Gold) }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
                     title.ifBlank { "عنوان الإشعار" },
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                 )
                 Text(
-                    body.ifBlank { "نص الإشعار يظهر هنا كما سيظهر على شاشة القفل." },
+                    body.ifBlank { "نص الإشعار يظهر هنا كما سيظهر داخل التطبيق." },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.7f),
                     maxLines = 3,
@@ -1181,6 +1733,12 @@ private fun AdminNotifications(
                     Chip("شريط داخل التطبيق", channel == "banner") { channel = "banner" }
                     Chip("شريط متحرك", channel == "ticker") { channel = "ticker" }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "يظهر الإشعار داخل التطبيق فقط (شريط أعلى الرئيسية). لا توجد إشعارات نظام أو دفع خارجي في هذا الإصدار.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
+                )
             }
         }
         item {
@@ -1286,4 +1844,57 @@ private fun AdminNotifications(
             confirmButton = { TextButton(onClick = { picker = false }) { Text("إغلاق", color = Muted) } },
         )
     }
+}
+
+
+/** ينسخ الفيديو المختار من منتقي النظام إلى مجلد التطبيق ويقرأ مدته. */
+private suspend fun copyPickedVideo(
+    context: android.content.Context,
+    uri: Uri,
+    onProgress: (Float) -> Unit,
+): Pair<File, Int> = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    var displayName = "clip.mp4"
+    var totalSize = -1L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIndex >= 0) cursor.getString(nameIndex)?.let { if (it.isNotBlank()) displayName = it }
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) totalSize = cursor.getLong(sizeIndex)
+        }
+    }
+    val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
+    val safeName = displayName.replace(Regex("[^A-Za-z0-9._\\-]"), "_").takeLast(80)
+    val dest = File(mediaDir, "${System.currentTimeMillis()}-$safeName")
+    val input = resolver.openInputStream(uri) ?: throw java.io.IOException("تعذّر فتح الملف المختار")
+    input.use { source ->
+        dest.outputStream().use { target ->
+            val buffer = ByteArray(256 * 1024)
+            var copied = 0L
+            while (true) {
+                val read = source.read(buffer)
+                if (read <= 0) break
+                target.write(buffer, 0, read)
+                copied += read
+                if (totalSize > 0) onProgress((copied.toFloat() / totalSize).coerceIn(0f, 1f))
+            }
+        }
+    }
+    if (dest.length() <= 0L) {
+        dest.delete()
+        throw java.io.IOException("الملف المختار فارغ")
+    }
+    onProgress(1f)
+    val seconds = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val millis = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            (millis / 1000L).toInt()
+        } finally {
+            retriever.release()
+        }
+    }.getOrDefault(0)
+    dest to seconds
 }

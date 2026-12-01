@@ -129,8 +129,11 @@ class SiteRepository(
 internal fun EpisodeVideo.clean(): EpisodeVideo {
     val src = src.trim()
     require(src.isNotEmpty()) { "رابط الفيديو مطلوب" }
-    require(src.startsWith("asset:///") || src.startsWith("http://") || src.startsWith("https://")) {
-        "رابط الفيديو يجب أن يبدأ بـ asset:/// أو https://"
+    require(
+        src.startsWith("asset:///") || src.startsWith("http://") ||
+            src.startsWith("https://") || src.startsWith("file://"),
+    ) {
+        "رابط الفيديو يجب أن يبدأ بـ asset:/// أو https:// أو file://"
     }
     return copy(
         n = n.coerceAtLeast(1),

@@ -41,6 +41,36 @@ class UserStore(context: Context) {
     var history by mutableStateOf(readHistory())
         private set
 
+    var lastClaimDay by mutableLongStateOf(prefs.getLong("last_claim_day", 0L))
+        private set
+
+    var autoNext by mutableStateOf(prefs.getBoolean("auto_next", true))
+        private set
+
+    var guestMode by mutableStateOf(prefs.getBoolean("guest_mode", false))
+        private set
+
+    fun canClaimDaily(): Boolean = lastClaimDay != todayStamp()
+
+    /** يمنح مكافأة اليوم مرة واحدة فقط؛ يعيد 0 إن كان قد استلمها. */
+    fun claimDaily(reward: Int): Int {
+        if (!canClaimDaily()) return 0
+        lastClaimDay = todayStamp()
+        prefs.edit().putLong("last_claim_day", lastClaimDay).apply()
+        addCoins(reward.coerceAtLeast(0))
+        return reward.coerceAtLeast(0)
+    }
+
+    fun setAutoNextEnabled(value: Boolean) {
+        autoNext = value
+        prefs.edit().putBoolean("auto_next", value).apply()
+    }
+
+    private fun todayStamp(): Long {
+        val cal = java.util.Calendar.getInstance()
+        return cal.get(java.util.Calendar.YEAR) * 1000L + cal.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+
     val vipActive: Boolean get() = vipUntil > System.currentTimeMillis()
 
     private fun readSet(key: String): Set<String> =
@@ -99,4 +129,19 @@ class UserStore(context: Context) {
     fun lastWatched(seriesId: String): HistoryEntry? = history.firstOrNull { it.id == seriesId }
 
     fun continueWatching(): List<HistoryEntry> = history.take(12)
+
+    fun clearHistory() {
+        history = emptyList()
+        persistHistory()
+    }
+
+    fun continueAsGuest() {
+        guestMode = true
+        prefs.edit().putBoolean("guest_mode", true).apply()
+    }
+
+    fun leaveGuest() {
+        guestMode = false
+        prefs.edit().putBoolean("guest_mode", false).apply()
+    }
 }

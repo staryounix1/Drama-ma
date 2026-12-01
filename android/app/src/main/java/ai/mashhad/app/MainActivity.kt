@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
@@ -30,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -53,6 +55,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ai.mashhad.app.data.App
+import ai.mashhad.app.data.Cloud
 import ai.mashhad.app.data.Episode
 import ai.mashhad.app.data.Series
 import ai.mashhad.app.data.episodes
@@ -67,6 +70,7 @@ import ai.mashhad.app.ui.theme.RoseSoft
 import ai.mashhad.app.ui.theme.Surface1
 import ai.mashhad.app.ui.theme.Line
 import ai.mashhad.app.ui.viewer.AccountScreen
+import ai.mashhad.app.ui.viewer.AuthScreen
 import ai.mashhad.app.ui.viewer.ExploreScreen
 import ai.mashhad.app.ui.viewer.HomeScreen
 import ai.mashhad.app.ui.viewer.LibraryScreen
@@ -93,18 +97,30 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val tabs = listOf(
     Tab("home", "الرئيسية", Icons.Filled.Home),
-    Tab("explore", "استكشاف", Icons.Filled.Search),
+    Tab("explore", "استكشاف", Icons.Filled.GridView),
+    Tab("search", "بحث", Icons.Filled.Search),
     Tab("library", "مكتبتي", Icons.Filled.Bookmark),
     Tab("me", "حسابي", Icons.Filled.AccountCircle),
 )
 
 fun playEpisode(context: Context, series: Series, episode: Episode) {
+    val eps = series.episodes()
+    val next = eps.firstOrNull { it.n == episode.n + 1 }
     context.startActivity(
         Intent(context, PlayerActivity::class.java)
             .putExtra(PlayerActivity.EXTRA_URL, episode.clip)
-            .putExtra(PlayerActivity.EXTRA_TITLE, "${series.title} · ${episode.title}")
+            .putExtra(PlayerActivity.EXTRA_TITLE, episode.title)
             .putExtra(PlayerActivity.EXTRA_EPISODE, episode.n)
-            .putExtra(PlayerActivity.EXTRA_SERIES, series.id),
+            .putExtra(PlayerActivity.EXTRA_SERIES, series.id)
+            .putExtra(PlayerActivity.EXTRA_SERIES_TITLE, series.title)
+            .putExtra(PlayerActivity.EXTRA_GENRE, series.genres.firstOrNull().orEmpty())
+            .apply {
+                if (next != null) {
+                    putExtra(PlayerActivity.EXTRA_NEXT_URL, next.clip)
+                    putExtra(PlayerActivity.EXTRA_NEXT_NUMBER, next.n)
+                    putExtra(PlayerActivity.EXTRA_NEXT_TITLE, next.title)
+                }
+            },
     )
 }
 
@@ -118,6 +134,22 @@ fun MashhadApp() {
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
     val showTabs = route in tabs.map { it.route }
+
+    LaunchedEffect(Unit) { Cloud.restore(context) }
+
+    if (!Cloud.ready) {
+        Box(Modifier.fillMaxSize().background(Ink), contentAlignment = Alignment.Center) {
+            ai.mashhad.app.ui.LoadingState()
+        }
+        return
+    }
+    if (Cloud.configured && Cloud.session == null && !store.guestMode) {
+        AuthScreen(
+            onSignedIn = { store.leaveGuest() },
+            onGuest = { store.continueAsGuest() },
+        )
+        return
+    }
 
     Scaffold(
         containerColor = Ink,
@@ -169,6 +201,8 @@ fun MashhadApp() {
                                 },
                                 onVip = { nav.navigate("recharge") },
                                 onRecharge = { nav.navigate("recharge") },
+                                allSeries = site.series,
+                                onOpenSeries = { nav.navigate("series/$it") },
                             )
                         }
                     }
@@ -187,6 +221,7 @@ fun MashhadApp() {
                             series = site.series,
                             onOpen = { nav.navigate("series/$it") },
                             onBack = { nav.popBackStack() },
+                            showBack = false,
                         )
                     }
                     composable("recharge") {
@@ -221,6 +256,11 @@ fun MashhadApp() {
                             onLibrary = { nav.navigate("library") },
                             onRecharge = { nav.navigate("recharge") },
                             onAdmin = { nav.navigate("admin") },
+                            accountEmail = Cloud.session?.email,
+                            cloudCoins = Cloud.cloudCoins,
+                            bonusGranted = Cloud.bonusGranted,
+                            onSignIn = { store.leaveGuest() },
+                            onSignOut = { Cloud.signOut() },
                         )
                     }
                     composable("library") {
