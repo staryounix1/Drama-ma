@@ -65,6 +65,10 @@ object Cloud {
     var bonusGranted by mutableStateOf<Int?>(null)
         private set
 
+    /** سبب فشل آخر قراءة لملف الحساب، ليظهر في الواجهة بدل إخفائه. */
+    var profileIssue by mutableStateOf<String?>(null)
+        private set
+
     fun attach(context: Context) {
         if (prefs == null) prefs = context.getSharedPreferences("mashhad_cloud", Context.MODE_PRIVATE)
     }
@@ -153,6 +157,17 @@ object Cloud {
     }
 
     suspend fun refreshProfile() {
+        if (session == null) return
+        val first = runCatching { loadProfile() }
+        if (first.isSuccess) return
+        // رمز الوصول قد يكون منتهيًا أو مبطلًا: جدّده مرة واحدة ثم أعد المحاولة.
+        refreshTokens()
+        if (session == null) return
+        runCatching { loadProfile() }
+            .onFailure { profileIssue = it.message ?: "تعذّر قراءة بيانات الحساب" }
+    }
+
+    private suspend fun loadProfile() {
         val current = session ?: return
         val rows = call(
             "/rest/v1/mashhad_profiles?select=coins,display_name,role&id=eq.${current.userId}",
@@ -160,11 +175,13 @@ object Cloud {
             token = current.accessToken,
             method = "GET",
         ).jsonArray
-        val first = rows.firstOrNull()?.jsonObject ?: return
+        val first = rows.firstOrNull()?.jsonObject
+            ?: throw CloudException("لا يوجد ملف لهذا الحساب على الخادم")
         cloudCoins = first["coins"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
         val name = first["display_name"]?.jsonPrimitive?.contentOrNull
         val isAdmin = first["role"]?.jsonPrimitive?.contentOrNull.equals("admin", ignoreCase = true)
         val nextName = if (!name.isNullOrBlank()) name else current.displayName
+        profileIssue = null
         if (nextName != current.displayName || isAdmin != current.isAdmin) {
             saveSession(current.copy(displayName = nextName, isAdmin = isAdmin))
         }
@@ -190,6 +207,7 @@ object Cloud {
         session = null
         cloudCoins = null
         bonusGranted = null
+        profileIssue = null
     }
 
     private suspend fun afterAuth() {

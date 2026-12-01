@@ -642,8 +642,10 @@ fun AccountScreen(
     accountEmail: String? = null,
     cloudCoins: Int? = null,
     bonusGranted: Int? = null,
+    profileIssue: String? = null,
     onSignIn: () -> Unit = {},
     onSignOut: () -> Unit = {},
+    onRetryProfile: () -> Unit = {},
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     val watched = store.history.size
@@ -870,11 +872,22 @@ fun AccountScreen(
                             Text(
                                 when {
                                     cloudCoins != null -> "رصيد الحساب على الخادم: $cloudCoins عملة"
-                                    else -> "متصل — تعذّر قراءة الرصيد الآن"
+                                    profileIssue != null -> profileIssue
+                                    else -> "جارٍ قراءة بيانات الحساب…"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Muted,
+                                color = if (cloudCoins != null) Muted else RoseSoft,
                             )
+                            if (cloudCoins == null) {
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Surface2)
+                                        .clickable(onClick = onRetryProfile)
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) { Text("إعادة المحاولة", color = RoseSoft, fontSize = 10.sp, fontFamily = Cairo) }
+                            }
                             if (bonusGranted != null) {
                                 Text(
                                     "مُنحت مكافأة الترحيب: $bonusGranted عملة",

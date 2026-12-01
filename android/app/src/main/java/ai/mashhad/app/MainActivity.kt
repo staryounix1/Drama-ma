@@ -34,6 +34,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -250,6 +252,8 @@ fun MashhadApp() {
                         }
                     }
                     composable("me") {
+                        val scope = rememberCoroutineScope()
+                        LaunchedEffect(Unit) { Cloud.refreshProfile() }
                         AccountScreen(
                             store = store,
                             site = site,
@@ -260,8 +264,10 @@ fun MashhadApp() {
                             accountEmail = Cloud.session?.email,
                             cloudCoins = Cloud.cloudCoins,
                             bonusGranted = Cloud.bonusGranted,
+                            profileIssue = Cloud.profileIssue,
                             onSignIn = { store.leaveGuest() },
                             onSignOut = { Cloud.signOut() },
+                            onRetryProfile = { scope.launch { Cloud.refreshProfile() } },
                         )
                     }
                     composable("library") {
