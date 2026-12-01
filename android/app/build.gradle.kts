@@ -13,8 +13,8 @@ android {
         applicationId = "ai.mashhad.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.3.1"
+        versionCode = 12
+        versionName = "2.3.2"
 
         buildConfigField(
             "String",
@@ -29,7 +29,7 @@ android {
         buildConfigField(
             "String",
             "R2_UPLOAD_ENDPOINT",
-            "\"${System.getenv("R2_UPLOAD_ENDPOINT") ?: ""}\"",
+            "\"${System.getenv("R2_UPLOAD_ENDPOINT") ?: "https://mashhad-r2-upload.younix-5795.workers.dev"}\"",
         )
     }
 

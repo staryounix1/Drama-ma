@@ -10,7 +10,6 @@
     "R2_ACCOUNT_ID": "b62ec20bd28ab67e22805b6b4d773a3f",
     "R2_BUCKET": "drama-ma",
     "R2_PUBLIC_BASE": "https://pub-fe3b2b2150384eada52726f605c5e497.r2.dev",
-    "SUPABASE_URL": "https://tylhuejvokdhuxejoqhl.supabase.co",
-    "SUPABASE_PUBLISHABLE_KEY": ""
+    "SUPABASE_URL": "https://tylhuejvokdhuxejoqhl.supabase.co"
   }
 }
