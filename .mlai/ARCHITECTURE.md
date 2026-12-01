@@ -1,5 +1,12 @@
 # Architecture
 
+## Admin access (one real account, no shared password)
+- `mashhad_profiles.role` ('user' | 'admin') is the only source of truth; `mashhad_is_admin()` gates every write policy.
+- Web panel: `/admin/login` signs in with email + password through Supabase Auth (`signInAdmin` in `src/lib/server/auth.ts`), reads `role` with the user's own token, then sets the httpOnly cookie `mashhad_admin` = `uid.expires.hmac` (7 days, HMAC with `ADMIN_SESSION_SECRET`, falling back to the Supabase server key). `isAdmin()` re-checks the live role with the server key (60 s cache), so demotion takes effect without waiting for the cookie. The old shared password (`ADMIN_PASSWORD`, `mashhad2026`) is gone; `/api/admin/login` takes `{email,password}`.
+- Login accepts the publishable key or, if none is set in the deployment, the server key as the GoTrue `apikey` (both are accepted by this project).
+- Android: `CloudSession.isAdmin` is read from `mashhad_profiles.role` in `refreshProfile` and persisted; the "لوحة التحكم" row appears only for admins and `AdminRoot(isAdmin=…)` refuses everyone else with a "للمشرفين فقط" screen. The local device password still guards the local write actions.
+- Promotion: `supabase/migrations/202612010003_mashhad_admin_role.sql` defines `public.mashhad_promote_admin(email)` (security definer, revoked from anon/authenticated). **Not applied yet** — the row for `younix.lox@gmail.com` was promoted directly with the service key (verified `role = 'admin'`). Roles cannot be self-assigned: `authenticated` holds UPDATE only on `display_name`.
+
 ## Supabase (in progress)
 - Project: `tylhuejvokdhuxejoqhl` (`supabase/config.toml`) — the only Supabase project. The older `fckttatvhrrnohymnlju` project and its keys are not used anywhere.
 - App variables: `SUPABASE_URL` (falls back to the ref in `supabase/config.toml`), `SUPABASE_SECRET_KEY` (server only; the script and the app also try `SUPABASE_SECRET_KEY_2`), `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_PUBLISHABLE_KEY_2` (client; for `tylhuejvokdhuxejoqhl` the working client key is **`_2`** — the unsuffixed publishable key is rejected with `Invalid API key`), `SUPABASE_JWKS_URL`.
@@ -25,21 +32,4 @@
 - Admin screens: `/admin` dashboard, `/admin/upload`, `/admin/episodes`, `/admin/notifications` (announcement composer).
 
 ## Announcement
-- `SiteData.announcement` (src/lib/site.ts) is shown by `src/components/AnnouncementBar.tsx` inside `AppChrome` as a banner or ticker; pushes/banners outside the site are not implemented.
-- The Android app shows the active announcement as `AnnouncementBanner` at the top of the viewer home (respects `vipOnly`); it is an in-app banner only, no system push.
-
-## Android app (android/)
-- Native Kotlin + Jetpack Compose, no WebView. `MainActivity` hosts a NavHost (home, series, explore, search, recharge, paywall, me, library, admin); `PlayerActivity` is ExoPlayer.
-- **Since 2.1.0 the app is standalone**: no `SITE_URL`, no `/api/site`, no `/api/admin/*`. `android/app/src/main/assets/site.json` is seeded into `filesDir/catalog.json` on first launch; the admin draft is `filesDir/catalog.draft.json`. `SiteRepository` takes `(filesDir, seedText)` so it is JVM-testable; `assets/demo/clip-1..6.mp4` back the fallback `asset:///demo/clip-N.mp4` clip URLs. `EpisodeVideo.src` also accepts `file://` for videos copied from the device.
-- The native admin panel is fully local: first entry creates a device admin password stored as a SHA-256 fingerprint in SharedPreferences (`Session.setupAdmin`), then `Session.action` applies the same action names as the web admin API (`saveEpisode` with `publishNow`, `publishEpisode`, `deleteEpisode`, `publish`, `discard`, `togglePublish`, `moveSeries`, `saveAnnouncement`, `launchAnnouncement`). "نشر فوري" and "نشر الآن" write straight to the published copy.
-- Upload screen (12) picks a real video via SAF (`ActivityResultContracts.OpenDocument`), copies it to `filesDir/media/` with progress, reads duration with `MediaMetadataRetriever`, and stores `file://…` as the clip source. No transcoding or DRM.
-- Viewer hides videos with `draft = true` or a future `publishAt` (`Series.episodes()` in `data/Models.kt`); `ContentState` re-reads the catalog on every app start. `android/app/src/test/.../LocalCatalogTest.kt` covers the draft→publish, publish-now, schedule, delete and bad-URL paths with `./gradlew testDebugUnitTest`.
-- **Since 2.2.0 there is a real Supabase Auth account** (`data/Cloud.kt`, OkHttp + PostgREST): email+password sign-in/sign-up, email OTP (`/auth/v1/otp` + `/auth/v1/verify`), password recovery, refresh-token renewal, profile read from `mashhad_profiles`, and the welcome-bonus RPC. The session lives in SharedPreferences `mashhad_cloud` (not encrypted). `BuildConfig.SUPABASE_URL/SUPABASE_PUBLISHABLE_KEY` come from the build environment (`SUPABASE_PUBLISHABLE_KEY_2` preferred); if the key is empty the app skips the gate and the login screen says so.
-- App gate (`MainActivity`): until `Cloud.ready` a loading screen shows; if Supabase is configured, there is no session and the user did not choose guest mode, `AuthScreen` covers the app. "المتابعة كزائر" persists `guest_mode` in `UserStore`; signing out returns to `AuthScreen`.
-- User state (coins, unlocked episodes, favorites, watch history, VIP) stays in SharedPreferences on the device; the device wallet and the cloud profile balance are separate and the UI says so.
-- Cairo font ships as static TTFs in `res/font` (instanced from the variable font).
-
-## Caveat
-- The filesystem store is read-only on Vercel, so admin writes only persist in the preview/dev environment until `mashhad_content` exists in Supabase.
-- App-admin edits live only on that device: nothing syncs between the app, the web store and other devices yet.
-- The welcome-bonus RPC must be applied to the project before the 50-coin grant works; until then sign-in succeeds and the bonus is skipped silently.
+- `SiteData.announcement` (src/lib/site.ts)

@@ -256,6 +256,7 @@ fun MashhadApp() {
                             onLibrary = { nav.navigate("library") },
                             onRecharge = { nav.navigate("recharge") },
                             onAdmin = { nav.navigate("admin") },
+                            isAdmin = Cloud.session?.isAdmin == true,
                             accountEmail = Cloud.session?.email,
                             cloudCoins = Cloud.cloudCoins,
                             bonusGranted = Cloud.bonusGranted,
@@ -277,6 +278,7 @@ fun MashhadApp() {
                             site = site,
                             onBack = { nav.popBackStack() },
                             onSiteChanged = { content.load(true) },
+                            isAdmin = Cloud.session?.isAdmin == true,
                         )
                     }
                 }

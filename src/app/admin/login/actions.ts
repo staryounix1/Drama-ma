@@ -2,25 +2,21 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { ADMIN_COOKIE, checkPassword, tokenFor } from "@/lib/server/auth";
+import { ADMIN_COOKIE, encodeSession, sessionCookieMaxAge, signInAdmin } from "@/lib/server/auth";
 
 export async function loginAction(formData: FormData) {
+  const email = String(formData.get("email") ?? "");
   const password = String(formData.get("password") ?? "");
-  if (!checkPassword(password)) {
+  const result = await signInAdmin(email, password);
+  if (!result.ok) {
     redirect("/admin/login?error=1");
   }
   const jar = await cookies();
-  jar.set(ADMIN_COOKIE, tokenFor(password), {
+  jar.set(ADMIN_COOKIE, encodeSession({ userId: result.userId, expires: result.expires }), {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    maxAge: sessionCookieMaxAge(),
   });
   redirect("/admin");
-}
-
-export async function logoutAction() {
-  const jar = await cookies();
-  jar.delete(ADMIN_COOKIE);
-  redirect("/admin/login");
 }

@@ -80,8 +80,10 @@ import ai.mashhad.app.data.EpisodeVideo
 import ai.mashhad.app.data.Series
 import ai.mashhad.app.data.SiteData
 import ai.mashhad.app.data.UserStore
+import ai.mashhad.app.data.VideoProbe
 import ai.mashhad.app.data.episodes
 import ai.mashhad.app.data.formatViews
+import ai.mashhad.app.data.probeVideo
 import ai.mashhad.app.ui.GhostButton
 import ai.mashhad.app.ui.GlassCard
 import ai.mashhad.app.ui.GoldButton
@@ -118,7 +120,12 @@ fun AdminRoot(
     site: SiteData,
     onBack: () -> Unit,
     onSiteChanged: () -> Unit,
+    isAdmin: Boolean = false,
 ) {
+    if (!isAdmin) {
+        AdminDenied(onBack)
+        return
+    }
     var authed by remember { mutableStateOf(App.session.signedIn) }
     var snapshot by remember { mutableStateOf<AdminSnapshot?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -424,6 +431,40 @@ private fun AdminTabs(selected: Int, onSelect: (Int) -> Unit) {
                     color = if (selected == index) RoseSoft else Muted,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AdminDenied(onBack: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Ink, Color(0xFF150B16))))
+            .statusBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Surface2),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("🔒", fontSize = 26.sp)
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("لوحة التحكم للمشرفين فقط", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "هذا الحساب لا يملك دور المشرف. سجّل الدخول بحساب إداري معتمد لفتح اللوحة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Muted,
+            )
+            Spacer(Modifier.height(20.dp))
+            GhostButton("رجوع", Modifier.fillMaxWidth(), onClick = onBack)
         }
     }
 }
@@ -965,6 +1006,9 @@ private fun AdminUpload(
     var localSeconds by rememberSaveable { mutableStateOf(0) }
     var copying by remember { mutableStateOf<Float?>(null) }
     var pickError by remember { mutableStateOf<String?>(null) }
+    var probe by remember { mutableStateOf<VideoProbe?>(null) }
+    var probing by remember { mutableStateOf(false) }
+    var forceSave by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -979,6 +1023,8 @@ private fun AdminUpload(
                     localName = file.name.substringAfter('-')
                     localSize = file.length()
                     localSeconds = seconds
+                    probe = null
+                    forceSave = false
                     if (seconds > 0) duration = seconds.toString()
                 } catch (e: Exception) {
                     pickError = e.message?.takeIf { it.isNotBlank() } ?: "تعذّر نسخ الملف إلى التطبيق"
@@ -1100,6 +1146,8 @@ private fun AdminUpload(
                                 localName = ""
                                 localSize = 0L
                                 localSeconds = 0
+                                probe = null
+                                forceSave = false
                             }
                         }
                     }
@@ -1163,7 +1211,32 @@ private fun AdminUpload(
                     AdminField("المدة (ثانية)", duration, { duration = it.filter(Char::isDigit) }, Modifier.weight(1f), numeric = true)
                 }
                 Spacer(Modifier.height(8.dp))
-                AdminField("رابط الفيديو (MP4/HLS)", src, { src = it }, Modifier.fillMaxWidth(), placeholder = "asset:///demo/clip-1.mp4 أو https://…/episode.mp4")
+                AdminField("رابط الفيديو (MP4/HLS)", src, { src = it.trim(); probe = null; forceSave = false }, Modifier.fillMaxWidth(), placeholder = "asset:///demo/clip-1.mp4 أو https://…/episode.mp4")
+                if (src.startsWith("https://")) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GhostButton(if (probing) "جارٍ الفحص…" else "اختبار الرابط", Modifier.weight(1f)) {
+                            if (!probing) {
+                                scope.launch {
+                                    probing = true
+                                    probe = probeVideo(src)
+                                    probing = false
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            probe?.summary ?: "لازم قبل الحفظ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                probe == null -> Muted
+                                probe?.isVideoFile == true -> Green
+                                else -> RoseSoft
+                            },
+                            modifier = Modifier.weight(1.4f),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 AdminField("عنوان الحلقة", title, { title = it }, Modifier.fillMaxWidth(), placeholder = "اختياري")
                 Spacer(Modifier.height(8.dp))
@@ -1227,10 +1300,14 @@ private fun AdminUpload(
             }
         }
         item {
+            val ready = seriesId.isNotBlank() && number.isNotBlank() && src.isNotBlank()
+            val remote = src.startsWith("https://")
+            val checked = probe
+            val blocked = remote && (checked == null || (!checked.isVideoFile && !forceSave))
             PrimaryButton(
                 "حفظ الحلقة",
                 Modifier.fillMaxWidth(),
-                enabled = seriesId.isNotBlank() && number.isNotBlank() && src.isNotBlank(),
+                enabled = ready && !blocked,
             ) {
                 onSave(
                     seriesId,
@@ -1248,6 +1325,25 @@ private fun AdminUpload(
                     if (publishNow) "حُفظت الحلقة ونُشرت" else "حُفظت الحلقة كمسودة",
                 )
             }
+            if (remote && checked == null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "اختبر الرابط أولًا: لا يُحفظ رابط لم نتأكد أنه ملف فيديو.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Gold,
+                )
+            }
+            if (remote && checked != null && !checked.isVideoFile && !forceSave) {
+                Spacer(Modifier.height(8.dp))
+                GhostButton("حفظ رغم أن الرابط ليس ملف فيديو") { forceSave = true }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (publishNow) "ستظهر الحلقة للمشاهدين بعد الحفظ مباشرة."
+                else "ستُحفظ كمسودة ولا تظهر للمشاهدين قبل النشر.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+            )
             Spacer(Modifier.height(18.dp))
         }
     }

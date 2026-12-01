@@ -130,10 +130,16 @@ internal fun EpisodeVideo.clean(): EpisodeVideo {
     val src = src.trim()
     require(src.isNotEmpty()) { "رابط الفيديو مطلوب" }
     require(
-        src.startsWith("asset:///") || src.startsWith("http://") ||
-            src.startsWith("https://") || src.startsWith("file://"),
+        src.startsWith("asset:///") || src.startsWith("https://") || src.startsWith("file://"),
     ) {
-        "رابط الفيديو يجب أن يبدأ بـ asset:/// أو https:// أو file://"
+        if (src.startsWith("http://")) {
+            "التطبيق لا يسمح بروابط غير مشفّرة (http://). استخدم https:// أو ارفع الملف داخل التطبيق"
+        } else {
+            "رابط الفيديو يجب أن يبدأ بـ asset:/// أو https:// أو file://"
+        }
+    }
+    require(!isSharingLink(src)) {
+        "هذا رابط صفحة مشاركة لا ملف فيديو. استخدم رابط MP4 مباشر أو ارفع الملف داخل التطبيق"
     }
     return copy(
         n = n.coerceAtLeast(1),

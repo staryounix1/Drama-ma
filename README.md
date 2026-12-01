@@ -30,7 +30,9 @@ npm run typecheck
 
 ## لوحة التحكم
 
-- الدخول: `/admin` — كلمة المرور من `ADMIN_PASSWORD`، والافتراضية `mashhad2026`.
+- الدخول: `/admin/login` بحساب Supabase حقيقي (`mashhad_profiles.role = 'admin'`)، لا بكلمة مرور مشتركة.
+  لترقية حساب: `select public.mashhad_promote_admin('email@example.com')` (الملف
+  `supabase/migrations/202612010003_mashhad_admin_role.sql`).
 - نظرة عامة بالإحصاءات، إدارة المسلسلات (إنشاء/تعديل/حذف، نشر وإخفاء، ترتيب)،
   والإعدادات: الهوية، الإعلان، المسلسل المميز، رصيد البدء والمكافآت، باقات العملات وخطط VIP،
   وضع الصيانة، وتشغيل/إيقاف الشحن وVIP.

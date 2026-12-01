@@ -32,6 +32,8 @@ data class CloudSession(
     val userId: String,
     val email: String,
     val displayName: String,
+    /** دور الحساب كما يقرأه خادم Supabase: true فقط حين يكون `role = 'admin'`. */
+    val isAdmin: Boolean = false,
 )
 
 /**
@@ -153,7 +155,7 @@ object Cloud {
     suspend fun refreshProfile() {
         val current = session ?: return
         val rows = call(
-            "/rest/v1/mashhad_profiles?select=coins,display_name&id=eq.${current.userId}",
+            "/rest/v1/mashhad_profiles?select=coins,display_name,role&id=eq.${current.userId}",
             null,
             token = current.accessToken,
             method = "GET",
@@ -161,8 +163,10 @@ object Cloud {
         val first = rows.firstOrNull()?.jsonObject ?: return
         cloudCoins = first["coins"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
         val name = first["display_name"]?.jsonPrimitive?.contentOrNull
-        if (!name.isNullOrBlank() && name != current.displayName) {
-            saveSession(current.copy(displayName = name))
+        val isAdmin = first["role"]?.jsonPrimitive?.contentOrNull.equals("admin", ignoreCase = true)
+        val nextName = if (!name.isNullOrBlank()) name else current.displayName
+        if (nextName != current.displayName || isAdmin != current.isAdmin) {
+            saveSession(current.copy(displayName = nextName, isAdmin = isAdmin))
         }
     }
 
@@ -216,7 +220,7 @@ object Cloud {
         val email = user?.get("email")?.jsonPrimitive?.contentOrNull ?: fallback?.email.orEmpty()
         val metadataName = user?.get("user_metadata")?.jsonObject?.get("display_name")?.jsonPrimitive?.contentOrNull
         val name = metadataName ?: fallback?.displayName ?: email.substringBefore('@')
-        return CloudSession(access, refresh, id, email, name)
+        return CloudSession(access, refresh, id, email, name, fallback?.isAdmin ?: false)
     }
 
     private fun readSession(): CloudSession? {
@@ -229,6 +233,7 @@ object Cloud {
             userId = id,
             email = p.getString("email", "").orEmpty(),
             displayName = p.getString("name", "").orEmpty(),
+            isAdmin = p.getBoolean("is_admin", false),
         )
     }
 
@@ -240,6 +245,7 @@ object Cloud {
             ?.putString("user_id", next.userId)
             ?.putString("email", next.email)
             ?.putString("name", next.displayName)
+            ?.putBoolean("is_admin", next.isAdmin)
             ?.apply()
     }
 

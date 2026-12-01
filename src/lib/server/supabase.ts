@@ -10,7 +10,7 @@ import path from "node:path";
  * as not configured, so callers fall back to the file store.
  */
 
-type Endpoint = { url: string; key: string };
+export type Endpoint = { url: string; key: string };
 
 let resolved: Endpoint | null | undefined;
 
@@ -24,6 +24,11 @@ function projectUrl(): string {
     // no config file in this deployment
   }
   return "";
+}
+
+/** The project URL, or "" when neither the env nor the config file names one. */
+export function supabaseUrl(): string {
+  return projectUrl();
 }
 
 function serverKeys(): string[] {

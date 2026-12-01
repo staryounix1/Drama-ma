@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
@@ -67,6 +68,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -109,11 +111,13 @@ class PlayerActivity : AppCompatActivity() {
     private var nextTitle = ""
     private var errorText by mutableStateOf("")
     private var noNetwork by mutableStateOf(false)
+    private var mediaUrl = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         App.init(this)
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
+        mediaUrl = url
         title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val episode = intent.getIntExtra(EXTRA_EPISODE, 1)
         seriesId = intent.getStringExtra(EXTRA_SERIES).orEmpty()
@@ -132,7 +136,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (isNetworkError(error) && attempts < MAX_ATTEMPTS) {
                     scheduleRetry()
                 } else {
-                    errorText = "تعذّر تشغيل الفيديو — راجع الرابط أو جرّب لاحقًا"
+                    errorText = describeError(error)
                 }
             }
 
@@ -220,11 +224,59 @@ class PlayerActivity : AppCompatActivity() {
             .build()
     }
 
-    private fun isNetworkError(error: PlaybackException): Boolean =
-        error.cause is IOException ||
+    private fun isNetworkError(error: PlaybackException): Boolean {
+        if (findHttpError(error) != null) return false
+        return error.cause is IOException ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+    }
+
+    private fun findHttpError(error: PlaybackException): HttpDataSource.InvalidResponseCodeException? {
+        var cause: Throwable? = error
+        var depth = 0
+        while (cause != null && depth < 6) {
+            (cause as? HttpDataSource.InvalidResponseCodeException)?.let { return it }
+            cause = cause.cause
+            depth++
+        }
+        return null
+    }
+
+    /** رسالة خطأ مفهومة بدل النص العام: تعرف حالة HTTP ونوع الصيغة لا غير. */
+    private fun describeError(error: PlaybackException): String {
+        findHttpError(error)?.let { http ->
+            return when (http.responseCode) {
+                401, 403 -> "الرابط محمي أو محجوب (${http.responseCode}) — تحقّق من صلاحيته أو ارفع الملف داخل التطبيق"
+                404, 410 -> "الملف غير موجود (${http.responseCode}) — تحقّق من رابط الحلقة"
+                in 500..599 -> "خادم الفيديو لا يستجيب (${http.responseCode}) — جرّب لاحقًا"
+                else -> "الخادم رفض الطلب (${http.responseCode}) — تحقّق من الرابط"
+            }
+        }
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                "ملف الفيديو غير موجود على هذا الجهاز — أعد رفع الحلقة"
+            PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
+                "التطبيق لا يسمح بروابط غير مشفّرة (http://) — استخدم https://"
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "انتهت مهلة الاتصال بخادم الفيديو — جرّب لاحقًا"
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            ->
+                "الرابط يفتح صفحة ويب أو صيغة غير مدعومة — استخدم رابط MP4 مباشر أو ارفع الملف داخل التطبيق"
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            ->
+                "صيغة الفيديو غير مدعومة — استخدم MP4 (H.264) أو HLS"
+            else -> "تعذّر تشغيل الفيديو${hostSuffix()} — تحقّق من الرابط أو جرّب لاحقًا"
+        }
+    }
+
+    private fun hostSuffix(): String {
+        val host = runCatching { Uri.parse(mediaUrl).host }.getOrNull()
+        return if (host.isNullOrBlank()) "" else " (المضيف: $host)"
+    }
 
     private fun scheduleRetry() {
         attempts++

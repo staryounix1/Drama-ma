@@ -98,6 +98,55 @@ class LocalCatalogTest {
     }
 
     @Test
+    fun httpSourceIsRejected() {
+        val site = repo().published()
+        val series = site.firstSeries()
+        try {
+            site.withEpisode(series.id, EpisodeVideo(n = 1, src = "http://example.com/clip.mp4"))
+            fail("الرابط غير المشفّر يجب أن يُرفض")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("http"))
+        }
+    }
+
+    @Test
+    fun sharingPageLinkIsRejected() {
+        val site = repo().published()
+        val series = site.firstSeries()
+        val pages = listOf(
+            "https://drive.google.com/file/d/abc123/view",
+            "https://youtu.be/abc123",
+            "https://mega.nz/file/abc123",
+            "https://www.dropbox.com/s/abc123/clip.mp4",
+            "https://t.me/somechannel/12",
+        )
+        pages.forEach { page ->
+            try {
+                site.withEpisode(series.id, EpisodeVideo(n = 1, src = page))
+                fail("رابط صفحة مشاركة يجب أن يُرفض: $page")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().contains("صفحة"))
+            }
+        }
+    }
+
+    @Test
+    fun directVideoLinkIsAccepted() {
+        val site = repo().published()
+        val series = site.firstSeries()
+        val updated = site.withEpisode(
+            series.id,
+            EpisodeVideo(n = 1, src = "https://cdn.example.com/shows/ep1.mp4"),
+        )
+        assertTrue(updated.series.first { it.id == series.id }.videos.any { it.src.contains("ep1.mp4") })
+        val direct = site.withEpisode(
+            series.id,
+            EpisodeVideo(n = 2, src = "https://www.dropbox.com/s/abc123/clip.mp4?dl=1"),
+        )
+        assertTrue(direct.series.first { it.id == series.id }.videos.any { it.n == 2 })
+    }
+
+    @Test
     fun deleteRemovesEpisodeFromBothCopies() {
         val repo = repo()
         val series = repo.published().firstSeries()

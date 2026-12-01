@@ -29,25 +29,42 @@ export default async function AdminLoginPage({
           </div>
         </div>
 
-        <Field label="كلمة المرور">
+        <Field label="البريد الإلكتروني">
           <TextInput
-            type="password"
-            name="password"
+            type="email"
+            name="email"
             autoFocus
-            autoComplete="current-password"
-            placeholder="••••••••"
+            autoComplete="username"
+            dir="ltr"
+            placeholder="name@example.com"
             required
           />
         </Field>
 
-        {error && <p className="mt-2 text-xs font-bold text-rose">كلمة المرور غير صحيحة</p>}
+        <div className="mt-3">
+          <Field label="كلمة المرور">
+            <TextInput
+              type="password"
+              name="password"
+              autoComplete="current-password"
+              placeholder="••••••••"
+              required
+            />
+          </Field>
+        </div>
+
+        {error && (
+          <p className="mt-2 text-xs font-bold text-rose">
+            بيانات الدخول غير صحيحة، أو هذا الحساب ليس مشرفًا.
+          </p>
+        )}
 
         <Btn type="submit" className="mt-5 w-full">
           دخول
         </Btn>
 
         <p className="mt-4 text-center text-[10px] leading-relaxed text-[#948aa0]">
-          كلمة المرور الافتراضية mashhad2026 — غيّرها بمتغير البيئة ADMIN_PASSWORD.
+          الدخول بحساب Supabase حقيقي بعد منحه دور مشرف في قاعدة البيانات.
         </p>
       </form>
     </div>

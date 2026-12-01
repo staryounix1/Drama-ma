@@ -638,6 +638,7 @@ fun AccountScreen(
     onLibrary: () -> Unit,
     onRecharge: () -> Unit,
     onAdmin: () -> Unit,
+    isAdmin: Boolean = false,
     accountEmail: String? = null,
     cloudCoins: Int? = null,
     bonusGranted: Int? = null,
@@ -839,7 +840,10 @@ fun AccountScreen(
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 MenuRow("مكتبتي الدرامية", "المفضلة وسجل المشاهدة") { onLibrary() }
                 MenuRow("متجر العملات والعضوية", "الرصيد، الباقات، VIP") { onRecharge() }
-                MenuRow("لوحة التحكم", "لإدارة المحتوى والحلقات") { onAdmin() }
+                if (isAdmin) {
+                    MenuRow("لوحة التحكم", "لإدارة المحتوى والحلقات") { onAdmin() }
+                }
+
                 if (accountEmail != null) {
                     Row(
                         Modifier
