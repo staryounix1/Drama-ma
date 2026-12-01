@@ -13,8 +13,12 @@ object App {
     fun init(context: Context) {
         if (::site.isInitialized) return
         val app = context.applicationContext
-        site = SiteRepository(app)
-        session = Session(app)
+        site = SiteRepository(app.filesDir) {
+            runCatching {
+                app.assets.open("site.json").bufferedReader().use { it.readText() }
+            }.getOrNull()
+        }
+        session = Session(site, app)
         store = UserStore(app)
     }
 }

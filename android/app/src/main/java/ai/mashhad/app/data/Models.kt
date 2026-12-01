@@ -1,8 +1,10 @@
 package ai.mashhad.app.data
 
-import ai.mashhad.app.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Serializable
 data class EpisodeVideo(
@@ -55,11 +57,16 @@ data class Episode(
     val key: String get() = "$n"
 }
 
-fun Series.episodes(): List<Episode> {
+fun Series.episodes(includeUnpublished: Boolean = false): List<Episode> {
     val custom = videos.associateBy { it.n }
     val fallback = defaultVideo?.trim().orEmpty()
-    return (1..episodeCount).map { n ->
+    return (1..episodeCount).mapNotNull { n ->
         val video = custom[n]
+        if (!includeUnpublished && video != null &&
+            (video.draft == true || isScheduled(video.publishAt))
+        ) {
+            return@mapNotNull null
+        }
         Episode(
             n = n,
             title = video?.title?.trim()?.takeIf { it.isNotEmpty() }
@@ -70,10 +77,18 @@ fun Series.episodes(): List<Episode> {
             cost = unlockCost,
             clip = video?.src?.trim()?.takeIf { it.isNotEmpty() }
                 ?: fallback
-                ?: "${BuildConfig.SITE_URL}/demo/clip-$mood.mp4",
+                ?: "asset:///demo/clip-$mood.mp4",
             vip = video?.vipAccess == true,
         )
     }
+}
+
+/** موعد النشر يُدخل محليًا بصيغة yyyy-MM-ddTHH:mm، والمقارنة نصية آمنة بنفس الصيغة. */
+private fun isScheduled(raw: String?): Boolean {
+    val stamp = raw?.trim()?.take(16) ?: return false
+    if (stamp.length < 16) return false
+    val now = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).format(Date())
+    return stamp > now
 }
 
 @Serializable

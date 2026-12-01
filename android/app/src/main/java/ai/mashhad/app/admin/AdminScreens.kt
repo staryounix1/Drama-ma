@@ -63,7 +63,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.mashhad.app.BuildConfig
 import ai.mashhad.app.data.AdminSnapshot
 import ai.mashhad.app.data.Announcement
 import ai.mashhad.app.data.App
@@ -173,7 +172,7 @@ fun AdminRoot(
             onBack = onBack,
             onRefresh = { reload() },
             onPublish = {
-                send(buildJsonObject { put("action", "publish") }, "تم نشر كل التغييرات على الموقع")
+                send(buildJsonObject { put("action", "publish") }, "تم نشر كل التغييرات في التطبيق")
             },
             onDiscard = {
                 send(buildJsonObject { put("action", "discard") }, "تم تجاهل المسودة والعودة للمنشور")
@@ -244,6 +243,7 @@ fun AdminRoot(
                                     if (episode.vipAccess) put("vipAccess", true)
                                     if (episode.draft) put("draft", true)
                                 }
+                                put("publishNow", !episode.draft)
                             },
                             message,
                         )
@@ -415,7 +415,9 @@ private fun AdminTabs(selected: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 private fun AdminLogin(onBack: () -> Unit, onSuccess: () -> Unit) {
+    val creating = !App.session.hasPassword
     var password by rememberSaveable { mutableStateOf("") }
+    var confirm by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -440,7 +442,10 @@ private fun AdminLogin(onBack: () -> Unit, onSuccess: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
             Text("لوحة تحكم مشهد", style = MaterialTheme.typography.headlineMedium)
-            Text("ادخل بكلمة مرور الإدارة", style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (creating) "أنشئ كلمة مرور الإدارة لهذا الجهاز" else "ادخل بكلمة مرور الإدارة",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Spacer(Modifier.height(22.dp))
             AdminField(
                 label = "كلمة المرور",
@@ -449,19 +454,37 @@ private fun AdminLogin(onBack: () -> Unit, onSuccess: () -> Unit) {
                 password = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (creating) {
+                Spacer(Modifier.height(10.dp))
+                AdminField(
+                    label = "تأكيد كلمة المرور",
+                    value = confirm,
+                    onChange = { confirm = it },
+                    password = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (error != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(error.orEmpty(), color = Color(0xFFFF9AA8), style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(16.dp))
             PrimaryButton(
-                if (busy) "جارٍ الدخول…" else "دخول",
+                when {
+                    busy -> "جارٍ التنفيذ…"
+                    creating -> "إنشاء ودخول"
+                    else -> "دخول"
+                },
                 Modifier.fillMaxWidth(),
                 enabled = !busy && password.isNotEmpty(),
             ) {
                 busy = true
                 scope.launch {
-                    val message = App.session.login(password)
+                    val message = if (creating) {
+                        App.session.setupAdmin(password, confirm)
+                    } else {
+                        App.session.login(password)
+                    }
                     if (message == null) onSuccess() else error = message
                     busy = false
                 }
@@ -470,7 +493,7 @@ private fun AdminLogin(onBack: () -> Unit, onSuccess: () -> Unit) {
             GhostButton("رجوع", Modifier.fillMaxWidth(), onClick = onBack)
             Spacer(Modifier.height(18.dp))
             Text(
-                "يدخل المتصفح بكلمة المرور نفسها عبر ${BuildConfig.SITE_URL}/admin",
+                "تُحفظ الإدارة والمحتوى على هذا الجهاز فقط، بلا خادم خارجي",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
@@ -612,7 +635,7 @@ private fun AdminDashboard(
         }
         item {
             Text(
-                "ملاحظة: تعديلات اللوحة تُحفظ في ملفات الموقع. على Vercel الإنتاج قراءة فقط، فتُحفظ في المعاينة/التطوير حتى تُنقل البيانات إلى Supabase.",
+                "ملاحظة: التعديلات تُحفظ على هذا الجهاز. اضغط «نشر» لتصبح مرئية في التطبيق، و«تجاهل» للتراجع عن المسودة.",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
                 modifier = Modifier.padding(vertical = 10.dp),
@@ -766,7 +789,7 @@ private fun AdminUpload(
                     AdminField("المدة (ثانية)", duration, { duration = it.filter(Char::isDigit) }, Modifier.weight(1f), numeric = true)
                 }
                 Spacer(Modifier.height(8.dp))
-                AdminField("رابط الفيديو (MP4/HLS)", src, { src = it }, Modifier.fillMaxWidth(), placeholder = "https://…/episode.mp4")
+                AdminField("رابط الفيديو (MP4/HLS)", src, { src = it }, Modifier.fillMaxWidth(), placeholder = "asset:///demo/clip-1.mp4 أو https://…/episode.mp4")
                 Spacer(Modifier.height(8.dp))
                 AdminField("عنوان الحلقة", title, { title = it }, Modifier.fillMaxWidth(), placeholder = "اختياري")
                 Spacer(Modifier.height(8.dp))
@@ -812,7 +835,10 @@ private fun AdminUpload(
                     }
                     Switch(
                         checked = publishNow,
-                        onCheckedChange = { publishNow = it },
+                        onCheckedChange = { on ->
+                            publishNow = on
+                            if (on) schedule = ""
+                        },
                         colors = SwitchDefaults.colors(checkedTrackColor = Rose, checkedThumbColor = Color.White),
                     )
                 }
@@ -841,7 +867,7 @@ private fun AdminUpload(
                         hook = hook.trim().takeIf { it.isNotEmpty() },
                         poster = poster.trim().takeIf { it.isNotEmpty() },
                         duration = duration.toIntOrNull()?.takeIf { it > 0 },
-                        publishAt = schedule.trim().takeIf { it.isNotEmpty() },
+                        publishAt = schedule.trim().takeIf { it.isNotEmpty() && !publishNow },
                         vipAccess = vip,
                         draft = !publishNow,
                     ),
@@ -1152,7 +1178,7 @@ private fun AdminNotifications(
                 Text("القناة", style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Chip("شريط داخل الموقع", channel == "banner") { channel = "banner" }
+                    Chip("شريط داخل التطبيق", channel == "banner") { channel = "banner" }
                     Chip("شريط متحرك", channel == "ticker") { channel = "ticker" }
                 }
             }

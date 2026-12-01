@@ -13,11 +13,8 @@ android {
         applicationId = "ai.mashhad.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.0"
-
-        // عنوان الموقع الذي يقرأ منه التطبيق الكتالوج وتكتب فيه لوحة التحكم.
-        buildConfigField("String", "SITE_URL", "\"https://drama-ma.vercel.app\"")
+        versionCode = 6
+        versionName = "2.1.0"
     }
 
     buildFeatures {
@@ -75,4 +72,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource:1.4.1")
     implementation("androidx.media3:media3-database:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 }

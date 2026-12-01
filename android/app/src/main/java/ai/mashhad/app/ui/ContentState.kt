@@ -18,7 +18,7 @@ class ContentState : ViewModel() {
         private set
 
     init {
-        if (site == null) load()
+        load(force = true)
     }
 
     fun load(force: Boolean = false) {
