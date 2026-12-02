@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -39,10 +40,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -226,25 +229,23 @@ fun AdminRoot(
         }
         Box(Modifier.weight(1f)) {
             when (tab) {
-                0 -> AdminDashboard(
+                0 -> StudioHome(
                     site = current,
+                    changes = snapshot?.changes ?: 0,
+                    draft = snapshot?.draft == true,
                     onGoUpload = { tab = 1 },
                     onGoEpisodes = { tab = 2 },
                     onGoNotifications = { tab = 3 },
                     onTogglePublish = { id ->
                         send(buildJsonObject { put("action", "togglePublish"); put("id", id) }, "تم تبديل حالة النشر")
                     },
-                    onMove = { id, dir ->
-                        send(
-                            buildJsonObject {
-                                put("action", "moveSeries")
-                                put("id", id)
-                                put("direction", dir)
-                            },
-                            "تم تغيير الترتيب",
-                        )
-                    },
                     onRefresh = { reload() },
+                    onPublish = {
+                        send(buildJsonObject { put("action", "publish") }, "تم نشر كل التغييرات في التطبيق")
+                    },
+                    onDiscard = {
+                        send(buildJsonObject { put("action", "discard") }, "تم تجاهل المسودة والعودة للمنشور")
+                    },
                 )
                 1 -> AdminUpload(
                     site = current,
@@ -2076,4 +2077,603 @@ private suspend fun copyPickedVideo(
         }
     }.getOrDefault(0)
     dest to seconds
+}
+
+@Composable
+private fun StudioHome(
+    site: SiteData,
+    changes: Int,
+    draft: Boolean,
+    onGoUpload: () -> Unit,
+    onGoEpisodes: () -> Unit,
+    onGoNotifications: () -> Unit,
+    onTogglePublish: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onPublish: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val allVideos = site.series.flatMap { it.videos }
+    val live = allVideos.count { it.draft != true }
+    val drafts = allVideos.count { it.draft == true }
+    val scheduled = allVideos.count { !it.publishAt.isNullOrBlank() }
+    val totalViews = site.series.sumOf { it.views }
+    val published = site.series.count { it.published != false }
+    val topSeries = site.series.sortedByDescending { it.views }.take(2)
+    val maxPack = site.packs.maxOfOrNull { it.coins + it.bonus }?.coerceAtLeast(1) ?: 1
+    val pending = changes > 0 || draft
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(Green))
+                    Spacer(Modifier.width(7.dp))
+                    Text("البث المباشر متصل", fontSize = 11.sp, fontFamily = Cairo, color = Fg)
+                    Spacer(Modifier.weight(1f))
+                    StudioTag("PRO", Gold)
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    "${site.series.size} مسلسل · $live حلقة مباشرة · ${formatViews(totalViews)} مشاهدة",
+                    fontSize = 10.sp,
+                    fontFamily = Cairo,
+                    color = Muted,
+                )
+            }
+        }
+
+        item {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (pending) Brush.linearGradient(listOf(Color(0xFF3A2A08), Color(0xFF1A1408)))
+                        else Brush.linearGradient(listOf(Color(0xFF0F2A1C), Color(0xFF0D1712))),
+                    )
+                    .border(1.dp, (if (pending) Gold else Green).copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background((if (pending) Gold else Green).copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (pending) Icons.Filled.Warning else Icons.Filled.Check,
+                            null,
+                            tint = if (pending) Gold else Green,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (pending) "لم يتم تحديث قاعدة البيانات مؤخراً" else "كل شيء منشور ومتزامن",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = Cairo,
+                            color = Color.White,
+                        )
+                        Text(
+                            if (pending) "$changes تغيير في المسودة · الزوار يرون النسخة المنشورة"
+                            else "لا توجد تغييرات معلّقة الآن",
+                            fontSize = 10.sp,
+                            fontFamily = Cairo,
+                            color = Color.White.copy(alpha = 0.66f),
+                        )
+                    }
+                    if (pending) StudioTag("$changes", Danger)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pending) {
+                        StudioMiniButton(
+                            "نشر التعديلات الحية",
+                            Rose,
+                            Color.White,
+                            Modifier.weight(1.4f),
+                            onPublish,
+                        )
+                        StudioMiniButton("تحديث", Gold.copy(alpha = 0.16f), Gold, Modifier.weight(1f), onRefresh)
+                        StudioMiniButton("تجاهل", Color.White.copy(alpha = 0.10f), Fg, Modifier.weight(1f), onDiscard)
+                    } else {
+                        StudioMiniButton("تحديث البيانات", Gold.copy(alpha = 0.16f), Gold, Modifier.weight(1f), onRefresh)
+                        StudioMiniButton("رفع حلقة جديدة", Rose, Color.White, Modifier.weight(1.4f), onGoUpload)
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF1C0E18))
+                    .border(1.dp, Rose.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                    .clickable(onClick = onGoUpload)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StudioTag("جديد", Rose)
+                        Spacer(Modifier.width(6.dp))
+                        Text("محتوى حصري", fontSize = 9.sp, fontFamily = Cairo, color = RoseSoft)
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "إضافة حلقة / فيلم عمودي جديد",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = Cairo,
+                        color = Heading,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "ارفع الفيديو والغلاف، وحدد المسلسل والحلقة والجدولة",
+                        fontSize = 10.sp,
+                        fontFamily = Cairo,
+                        color = Muted,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(Brush.linearGradient(listOf(Rose, RoseSoft))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+
+        item {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("إجراءات الإشراف السريعة", style = MaterialTheme.typography.titleMedium, color = Heading)
+                    Spacer(Modifier.weight(1f))
+                    Text("4 وظائف", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioShortcut(Icons.Filled.Upload, "رفع حلقة", "9:16 UHD", Rose, Modifier.weight(1f), onGoUpload)
+                    StudioShortcut(Icons.Filled.Edit, "الحلقات", "إدارة وفهرسة", Fg, Modifier.weight(1f), onGoEpisodes)
+                    StudioShortcut(Icons.Filled.Schedule, "الجدولة", "$scheduled مجدولة", Gold, Modifier.weight(1f), onGoEpisodes)
+                    StudioShortcut(Icons.Filled.Notifications, "إشعار عام", "Push Alert", Violet, Modifier.weight(1f), onGoNotifications)
+                }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StudioMetricCard(
+                    Modifier.weight(1f),
+                    Icons.Filled.Bolt,
+                    Violet,
+                    "إجمالي المشاهدات",
+                    formatViews(totalViews),
+                    "من كل الحلقات",
+                    fraction = if (allVideos.isNotEmpty()) live.toFloat() / allVideos.size else 0f,
+                    barCaption = "$live من ${allVideos.size} حلقة مباشرة",
+                )
+                StudioMetricCard(
+                    Modifier.weight(1f),
+                    Icons.Filled.Edit,
+                    Gold,
+                    "المسودات والجدولة",
+                    "$drafts",
+                    "مسودات معلّقة",
+                    fraction = if (allVideos.isNotEmpty()) scheduled.toFloat() / allVideos.size else 0f,
+                    barCaption = "$scheduled مجدولة للنشر",
+                )
+            }
+        }
+
+        item {
+            GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(3.dp).height(16.dp).clip(CircleShape).background(Rose))
+                    Spacer(Modifier.width(7.dp))
+                    Text("إدارة وتعديل المسلسلات", style = MaterialTheme.typography.titleMedium, color = Heading)
+                    Spacer(Modifier.weight(1f))
+                    StudioTag("${site.series.size}", Rose)
+                    Spacer(Modifier.width(4.dp))
+                    Text("عمل", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                }
+                Spacer(Modifier.height(10.dp))
+                topSeries.forEach { series ->
+                    StudioSeriesCard(
+                        series = series,
+                        costDefault = site.settings.unlockCostDefault,
+                        onOpen = onGoEpisodes,
+                        onToggle = { onTogglePublish(series.id) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                StudioMiniButton(
+                    "استعراض وتحرير باقي المسلسلات (${site.series.size} عمل)",
+                    Surface2,
+                    Fg,
+                    Modifier.fillMaxWidth(),
+                    onGoEpisodes,
+                )
+            }
+        }
+
+        item {
+            GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Gold.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Bolt, null, tint = Gold, modifier = Modifier.size(14.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("تدفق العملات وباقات الشحن", style = MaterialTheme.typography.titleMedium, color = Heading)
+                        Text(
+                            "${site.packs.size} باقة · ${site.plans.size} خطة VIP",
+                            fontSize = 9.sp,
+                            fontFamily = Cairo,
+                            color = Muted,
+                        )
+                    }
+                    StudioTag("نشط", Green)
+                }
+                Spacer(Modifier.height(10.dp))
+                if (site.packs.isEmpty()) {
+                    Text("لا توجد باقات شحن في الكتالوج.", fontSize = 10.sp, fontFamily = Cairo, color = Muted)
+                }
+                site.packs.forEach { pack ->
+                    val total = pack.coins + pack.bonus
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (pack.bonus > 0) "$total عملة" else "${pack.coins} عملة",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = Cairo,
+                            color = Fg,
+                        )
+                        if (pack.bonus > 0) {
+                            Spacer(Modifier.width(5.dp))
+                            Text("+${pack.bonus}", fontSize = 9.sp, fontFamily = Cairo, color = Green)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "${pack.price} ج.م",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = Cairo,
+                            color = Gold,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth((total.toFloat() / maxPack).coerceIn(0.05f, 1f))
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(Gold, Rose))),
+                        )
+                    }
+                    Spacer(Modifier.height(9.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioStatBox("${site.plans.size}", "خطط VIP", Modifier.weight(1f))
+                    StudioStatBox("${site.settings.startingCoins}", "رصيد البداية", Modifier.weight(1f))
+                    StudioStatBox("${site.settings.dailyReward}", "مكافأة الحضور", Modifier.weight(1f))
+                }
+            }
+        }
+
+        item {
+            GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Violet.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.AttachMoney, null, tint = Violet, modifier = Modifier.size(14.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("المدفوعات والاشتراكات اليومية", style = MaterialTheme.typography.titleMedium, color = Heading)
+                    Spacer(Modifier.weight(1f))
+                    StudioTag("غير متاح", Green)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "لا بوابة دفع مدمجة في هذا الإصدار، فلا توجد إيرادات أو مشتركون حقيقيون لعرضهم. الباقات والأسعار تُدار في الكتالوج فقط.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                )
+            }
+        }
+
+        item {
+            Text(
+                "ملاحظة: التعديلات تُحفظ على هذا الجهاز. اضغط «نشر» لتصبح مرئية في التطبيق، و«تجاهل» للتراجع عن المسودة.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+                modifier = Modifier.padding(vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioTag(text: String, color: Color) {
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.16f))
+            .border(1.dp, color.copy(alpha = 0.38f), CircleShape)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(text, fontSize = 8.sp, fontFamily = Cairo, color = color, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun StudioMiniButton(
+    text: String,
+    background: Color,
+    content: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .clip(CircleShape)
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            fontSize = 9.sp,
+            fontFamily = Cairo,
+            color = content,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun StudioShortcut(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    color: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Surface1)
+            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(color.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = color, modifier = Modifier.size(15.dp))
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(title, fontSize = 9.sp, fontFamily = Cairo, color = Fg, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            subtitle,
+            fontSize = 7.sp,
+            fontFamily = Cairo,
+            color = Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun StudioMetricCard(
+    modifier: Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    color: Color,
+    label: String,
+    value: String,
+    caption: String,
+    fraction: Float,
+    barCaption: String,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Surface1)
+            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = 9.sp, fontFamily = Cairo, color = Muted, maxLines = 1)
+            Spacer(Modifier.weight(1f))
+            Icon(icon, null, tint = color, modifier = Modifier.size(13.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(value, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = Cairo, color = Heading)
+        Text(caption, fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.08f)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction.coerceIn(0.03f, 1f))
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(color, color.copy(alpha = 0.5f)))),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            barCaption,
+            fontSize = 8.sp,
+            fontFamily = Cairo,
+            color = Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun StudioSeriesCard(
+    series: Series,
+    costDefault: Int,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val eps = series.episodes()
+    val live = eps.count { it.locked }
+    val cost = eps.firstOrNull()?.cost ?: costDefault
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Surface1)
+            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+            .padding(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(52.dp)
+                    .height(66.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brush.linearGradient(listOf(Rose.copy(alpha = 0.55f), Violet.copy(alpha = 0.45f)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    series.title.firstOrNull()?.toString() ?: "م",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = Cairo,
+                    color = Color.White,
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("${eps.size} ح", fontSize = 8.sp, fontFamily = Cairo, color = Color.White)
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        series.title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = Cairo,
+                        color = Heading,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    if (series.published != false) {
+                        StudioTag("نشط الآن", Green)
+                    } else {
+                        StudioTag("مخفي", Gold)
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "سعر الحلقة: $cost عملة · ${formatViews(series.views)} مشاهدة",
+                    fontSize = 9.sp,
+                    fontFamily = Cairo,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "$live حلقة مقفلة · ${eps.size - live} مفتوحة",
+                    fontSize = 9.sp,
+                    fontFamily = Cairo,
+                    color = Muted,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioMiniButton("الحلقات", Rose.copy(alpha = 0.16f), RoseSoft, Modifier.weight(1f), onOpen)
+                    StudioMiniButton(
+                        if (series.published != false) "إيقاف" else "تشغيل",
+                        Color.White.copy(alpha = 0.08f),
+                        Fg,
+                        Modifier.weight(1f),
+                        onToggle,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioStatBox(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Surface1)
+            .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Black, fontFamily = Cairo, color = Gold)
+        Text(
+            label,
+            fontSize = 8.sp,
+            fontFamily = Cairo,
+            color = Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
