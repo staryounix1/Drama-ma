@@ -42,18 +42,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,9 +85,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -122,6 +130,7 @@ import ai.mashhad.app.ui.theme.RoseSoft
 import ai.mashhad.app.ui.theme.Surface1
 import ai.mashhad.app.ui.theme.Surface2
 import ai.mashhad.app.ui.theme.Violet
+import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -486,6 +495,7 @@ private fun PlayerScreen(
     var countdownHidden by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var playBadge by remember { mutableStateOf<Boolean?>(null) }
+    var endLeft by remember { mutableIntStateOf(5) }
     val heartAnim = remember { Animatable(0f) }
 
     fun poke() {
@@ -536,7 +546,7 @@ private fun PlayerScreen(
         }
     }
     LaunchedEffect(ended) {
-        if (ended && autoNext && hasNext) onNext()
+        if (ended) controls = true
     }
 
     val nextAtMs = remember(nextPublishAt) { parsePublishAt(nextPublishAt) }
@@ -572,6 +582,28 @@ private fun PlayerScreen(
         showEpisodes = false
         playEpisode(context, s, ep)
         (context as? android.app.Activity)?.finish()
+    }
+
+    val nextEp = remember(series, nextNumber) { series?.episodes()?.firstOrNull { it.n == nextNumber } }
+    val prevEp = remember(series, episodeNumber) { series?.episodes()?.firstOrNull { it.n == episodeNumber - 1 } }
+    val nextVideo = remember(series, nextNumber) { series?.videos?.firstOrNull { it.n == nextNumber } }
+    val nextUnlocked = nextEp != null && (!nextEp.locked || store.isUnlocked(seriesId, nextEp.n))
+
+    fun goNext() {
+        val ep = nextEp
+        if (ep != null) openEpisode(ep) else onNext()
+    }
+
+    LaunchedEffect(ended, autoNext) {
+        if (!ended) return@LaunchedEffect
+        controls = true
+        endLeft = 5
+        if (!autoNext || !hasNext) return@LaunchedEffect
+        while (endLeft > 0) {
+            delay(1_000)
+            endLeft -= 1
+        }
+        goNext()
     }
 
     Box(
@@ -881,6 +913,39 @@ private fun PlayerScreen(
             }
         }
 
+        if (ended) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                EndCard(
+                    episodeNumber = episodeNumber,
+                    episodeTitle = episodeTitle,
+                    autoNext = autoNext,
+                    seconds = endLeft,
+                    hasNext = hasNext && nextEp != null,
+                    nextEp = nextEp,
+                    nextHook = nextVideo?.hook,
+                    nextPoster = nextVideo?.poster,
+                    nextUnlocked = nextUnlocked,
+                    prevEp = prevEp,
+                    totalEpisodes = totalEpisodes,
+                    onReplay = {
+                        player.seekTo(0)
+                        player.play()
+                        poke()
+                    },
+                    onNext = { goNext() },
+                    onPrev = { prevEp?.let { openEpisode(it) } },
+                    onEpisodes = {
+                        showEpisodes = true
+                        poke()
+                    },
+                    onToggleAuto = {
+                        autoNext = !autoNext
+                        store.setAutoNextEnabled(autoNext)
+                    },
+                )
+            }
+        }
+
         if (playBadge != null) {
             Box(
                 Modifier
@@ -1137,5 +1202,294 @@ private fun IconCircle(icon: ImageVector, size: Int = 38, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size((size * 0.45f).dp))
+    }
+}
+
+@Composable
+private fun EndCard(
+    episodeNumber: Int,
+    episodeTitle: String,
+    autoNext: Boolean,
+    seconds: Int,
+    hasNext: Boolean,
+    nextEp: Episode?,
+    nextHook: String?,
+    nextPoster: String?,
+    nextUnlocked: Boolean,
+    prevEp: Episode?,
+    totalEpisodes: Int,
+    onReplay: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onEpisodes: () -> Unit,
+    onToggleAuto: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xF2150B21))
+            .border(1.dp, Rose.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Rose.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.CheckCircle, null, tint = Rose, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "انتهت الحلقة $episodeNumber",
+                    color = Color.White, fontSize = 15.sp,
+                    fontWeight = FontWeight.Black, fontFamily = Cairo,
+                )
+                if (episodeTitle.isNotBlank()) {
+                    Text(
+                        episodeTitle,
+                        color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, fontFamily = Cairo,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (hasNext) {
+                CountdownRing(seconds = seconds, active = autoNext, onClick = onToggleAuto)
+            }
+        }
+
+        if (nextEp != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Surface1.copy(alpha = 0.92f))
+                    .padding(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(66.dp)
+                        .height(88.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Brush.linearGradient(listOf(Rose.copy(alpha = 0.4f), Surface2))),
+                ) {
+                    if (!nextPoster.isNullOrBlank()) {
+                        AsyncImage(
+                            model = nextPoster,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Rose),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(11.dp))
+                    }
+                    if (nextEp.duration > 0) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                formatClock(nextEp.duration),
+                                color = Color.White, fontSize = 8.sp, fontFamily = Cairo,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Rose.copy(alpha = 0.28f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                "الحلقة ${nextEp.n} (التالية)",
+                                color = RoseSoft, fontSize = 9.sp, fontFamily = Cairo,
+                            )
+                        }
+                        if (nextEp.vip) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Filled.Bolt, null, tint = Gold, modifier = Modifier.size(11.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("حصري", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = Cairo)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        nextEp.title,
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Cairo,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    val teaser = nextHook?.takeIf { it.isNotBlank() } ?: nextEp.title
+                    if (teaser != nextEp.title) {
+                        Text(
+                            teaser,
+                            color = Color.White.copy(alpha = 0.66f), fontSize = 10.sp, fontFamily = Cairo,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Rose, Color(0xFFFF8AA0), RoseSoft),
+                        ),
+                    )
+                    .clickable(onClick = onNext)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "تشغيل الحلقة ${nextEp.n} الآن",
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black, fontFamily = Cairo,
+                    )
+                    Text(
+                        if (nextUnlocked) "اضغط للمتابعة" else "تُفتح مقابل ${nextEp.cost} عملة",
+                        color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, fontFamily = Cairo,
+                    )
+                }
+                if (!nextUnlocked) {
+                    CoinPill(nextEp.cost)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward, null,
+                    tint = Color.White, modifier = Modifier.size(16.dp),
+                )
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Rose)
+                    .clickable(onClick = onReplay)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Replay, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "إعادة الحلقة $episodeNumber",
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black, fontFamily = Cairo,
+                )
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EndAction(Icons.Filled.Replay, "إعادة الحلقة $episodeNumber", Modifier.weight(1f), onReplay)
+            if (prevEp != null) {
+                EndAction(
+                    Icons.Filled.SkipNext,
+                    "الحلقة ${prevEp.n} (السابقة)",
+                    Modifier.weight(1f),
+                    onPrev,
+                )
+            }
+            EndAction(
+                Icons.AutoMirrored.Filled.FormatListBulleted,
+                if (totalEpisodes > 0) "$totalEpisodes حلقة" else "الحلقات",
+                Modifier.weight(1f),
+                onEpisodes,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EndAction(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Surface2.copy(alpha = 0.75f))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = RoseSoft, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            color = Color.White.copy(alpha = 0.86f), fontSize = 9.sp, fontFamily = Cairo,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CountdownRing(seconds: Int, active: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(44.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 3.dp.toPx()
+            val radius = (size.minDimension - stroke) / 2f
+            val topLeft = Offset(size.width / 2f - radius, size.height / 2f - radius)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.14f),
+                radius = radius,
+                style = Stroke(width = stroke),
+            )
+            if (active) {
+                drawArc(
+                    color = Rose,
+                    startAngle = -90f,
+                    sweepAngle = 360f * (5 - seconds.coerceIn(0, 5)) / 5f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = Size(radius * 2f, radius * 2f),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+        }
+        Text(
+            if (active) "$seconds" else "⏸",
+            color = Rose, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Cairo,
+        )
     }
 }
