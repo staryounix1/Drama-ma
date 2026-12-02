@@ -116,6 +116,17 @@ fun playEpisode(context: Context, series: Series, episode: Episode) {
             .putExtra(PlayerActivity.EXTRA_SERIES, series.id)
             .putExtra(PlayerActivity.EXTRA_SERIES_TITLE, series.title)
             .putExtra(PlayerActivity.EXTRA_GENRE, series.genres.firstOrNull().orEmpty())
+            .putExtra(PlayerActivity.EXTRA_TOTAL, series.episodeCount)
+            .putStringArrayListExtra(
+                PlayerActivity.EXTRA_TAGS,
+                ArrayList(series.tags.ifEmpty { series.genres }.take(3)),
+            )
+            .putExtra(PlayerActivity.EXTRA_DESC, series.synopsis)
+            .putExtra(PlayerActivity.EXTRA_VIP, episode.vip)
+            .putExtra(
+                PlayerActivity.EXTRA_NEXT_AT,
+                series.videos.firstOrNull { it.n == episode.n + 1 }?.publishAt,
+            )
             .apply {
                 if (next != null) {
                     putExtra(PlayerActivity.EXTRA_NEXT_URL, next.clip)
