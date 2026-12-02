@@ -61,6 +61,7 @@ function cleanEpisode(raw: EpisodeVideo): EpisodeVideo | null {
     ...(raw?.hook?.trim() ? { hook: raw.hook.trim() } : {}),
     ...(safeUrl(raw?.poster) ? { poster: safeUrl(raw.poster) } : {}),
     ...(duration > 0 ? { duration } : {}),
+    ...(num(raw?.height, 0) > 0 ? { height: Math.round(num(raw?.height, 0)) } : {}),
     ...(publishAt && !Number.isNaN(publishAt.getTime())
       ? { publishAt: publishAt.toISOString() }
       : {}),

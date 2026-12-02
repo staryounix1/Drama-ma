@@ -23,6 +23,7 @@ export type Series = {
   order?: number;
   videos?: EpisodeVideo[];
   defaultVideo?: string;
+  poster?: string;
 };
 
 export type EpisodeVideo = {
@@ -32,6 +33,7 @@ export type EpisodeVideo = {
   duration?: number;
   hook?: string;
   poster?: string;
+  height?: number;
   publishAt?: string;
   vipAccess?: boolean;
   draft?: boolean;

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -72,7 +73,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,13 +109,18 @@ import ai.mashhad.app.ui.theme.RoseSoft
 import ai.mashhad.app.ui.theme.Surface1
 import ai.mashhad.app.ui.theme.Surface2
 import ai.mashhad.app.ui.theme.Violet
+import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -136,6 +144,8 @@ fun AdminRoot(
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableStateOf(0) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var editorSeedId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun reload() {
@@ -228,7 +238,111 @@ fun AdminRoot(
             }
         }
         Box(Modifier.weight(1f)) {
-            when (tab) {
+            if (editorOpen) {
+                AdminSeriesEditor(
+                    site = current,
+                    seed = editorSeedId?.let { id -> current.series.firstOrNull { it.id == id } },
+                    onClose = { editorOpen = false },
+                    onSaveIdentity = { series ->
+                        send(
+                            buildJsonObject {
+                                put("action", "saveSeries")
+                                put("series", Json.encodeToJsonElement(Series.serializer(), series))
+                            },
+                            "حُفظت هوية المسلسل",
+                        )
+                    },
+                    onSaveEpisode = { id, episode ->
+                        send(
+                            buildJsonObject {
+                                put("action", "saveEpisode")
+                                put("seriesId", id)
+                                put("episode", episodeJson(episode))
+                            },
+                            "حُفظت الحلقة ${episode.n}",
+                        )
+                    },
+                    onDeleteEpisode = { id, n ->
+                        send(
+                            buildJsonObject {
+                                put("action", "deleteEpisode")
+                                put("seriesId", id)
+                                put("n", n)
+                            },
+                            "حُذفت الحلقة $n",
+                        )
+                    },
+                    onCommit = { series, publishAt, announce, feature ->
+                        editorOpen = false
+                        scope.launch {
+                            loading = true
+                            runCatching {
+                                App.session.action(
+                                    buildJsonObject {
+                                        put("action", "saveSeries")
+                                        put("series", Json.encodeToJsonElement(Series.serializer(), series.copy(published = true)))
+                                    },
+                                )
+                                series.videos.forEach { video ->
+                                    if (publishAt == null) {
+                                        App.session.action(
+                                            buildJsonObject {
+                                                put("action", "publishEpisode")
+                                                put("seriesId", series.id)
+                                                put("n", video.n)
+                                            },
+                                        )
+                                    } else {
+                                        App.session.action(
+                                            buildJsonObject {
+                                                put("action", "saveEpisode")
+                                                put("seriesId", series.id)
+                                                put("episode", episodeJson(video.copy(draft = false, publishAt = publishAt)))
+                                            },
+                                        )
+                                    }
+                                }
+                                if (feature) {
+                                    App.session.action(
+                                        buildJsonObject {
+                                            put("action", "saveSettings")
+                                            putJsonObject("settings") { put("featuredId", series.id) }
+                                        },
+                                    )
+                                }
+                                if (announce) {
+                                    App.session.action(
+                                        buildJsonObject {
+                                            put("action", "saveAnnouncement")
+                                            putJsonObject("announcement") {
+                                                put("title", "🎬 ${series.title}")
+                                                put("body", series.tagline.ifBlank { "ابدأ المشاهدة الآن" })
+                                                put("seriesId", series.id)
+                                                put("episode", 1)
+                                                put("channel", "push")
+                                                put("vipOnly", false)
+                                                put("active", true)
+                                            }
+                                        },
+                                    )
+                                    App.session.action(buildJsonObject { put("action", "launchAnnouncement") })
+                                }
+                                App.session.action(buildJsonObject { put("action", "publish") })
+                            }
+                                .onSuccess {
+                                    notice = if (publishAt == null) "نُشر المسلسل" else "جُدول النشر"
+                                    onSiteChanged()
+                                    runCatching { App.session.snapshot() }.onSuccess { snapshot = it }
+                                }
+                                .onFailure {
+                                    if (it is ai.mashhad.app.data.Unauthorized) authed = false
+                                    error = it.message ?: "فشل الاعتماد"
+                                }
+                            loading = false
+                        }
+                    },
+                )
+            } else when (tab) {
                 0 -> StudioHome(
                     site = current,
                     changes = snapshot?.changes ?: 0,
@@ -236,6 +350,14 @@ fun AdminRoot(
                     onGoUpload = { tab = 1 },
                     onGoEpisodes = { tab = 2 },
                     onGoNotifications = { tab = 3 },
+                    onNewSeries = {
+                        editorSeedId = null
+                        editorOpen = true
+                    },
+                    onEditSeries = { id ->
+                        editorSeedId = id
+                        editorOpen = true
+                    },
                     onTogglePublish = { id ->
                         send(buildJsonObject { put("action", "togglePublish"); put("id", id) }, "تم تبديل حالة النشر")
                     },
@@ -2079,6 +2201,944 @@ private suspend fun copyPickedVideo(
     dest to seconds
 }
 
+private data class PickedVideoMeta(
+    val file: File,
+    val displayName: String,
+    val size: Long,
+    val seconds: Int,
+    val height: Int,
+)
+
+private suspend fun pickVideoFile(context: android.content.Context, uri: Uri): PickedVideoMeta = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    var displayName = "clip.mp4"
+    var totalSize = -1L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIndex >= 0) cursor.getString(nameIndex)?.let { if (it.isNotBlank()) displayName = it }
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) totalSize = cursor.getLong(sizeIndex)
+        }
+    }
+    val limit = 8L * 1024 * 1024 * 1024
+    if (totalSize > limit) throw java.io.IOException("$displayName أكبر من 8 جيجابايت")
+    val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
+    val safeName = displayName.replace(Regex("[^A-Za-z0-9._\\-]"), "_").takeLast(80)
+    val dest = File(mediaDir, "${System.currentTimeMillis()}-$safeName")
+    val input = resolver.openInputStream(uri) ?: throw java.io.IOException("تعذّر فتح الملف المختار")
+    input.use { source ->
+        dest.outputStream().use { target ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = source.read(buffer)
+                if (read <= 0) break
+                target.write(buffer, 0, read)
+            }
+        }
+    }
+    if (dest.length() <= 0L) {
+        dest.delete()
+        throw java.io.IOException("الملف المختار فارغ")
+    }
+    var seconds = 0
+    var height = 0
+    runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            seconds = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L).div(1000L).toInt()
+            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+        } finally {
+            retriever.release()
+        }
+    }
+    PickedVideoMeta(dest, displayName, dest.length(), seconds, height)
+}
+
+private val seriesGenreOptions = listOf("رومانسي", "دراما", "أكشن", "غموض", "انتقام", "كوميدي", "خيال", "تاريخي")
+private val seriesStatusOptions = listOf("يُعرض", "مكتمل", "قادم")
+
+@Composable
+private fun AdminSeriesEditor(
+    site: SiteData,
+    seed: Series?,
+    onClose: () -> Unit,
+    onSaveIdentity: (Series) -> Unit,
+    onSaveEpisode: (String, EpisodeVideo) -> Unit,
+    onDeleteEpisode: (String, Int) -> Unit,
+    onCommit: (Series, String?, Boolean, Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val key = seed?.id ?: "new"
+    var step by rememberSaveable(key) { mutableStateOf(0) }
+    var title by rememberSaveable(key) { mutableStateOf(seed?.title.orEmpty()) }
+    var tagline by rememberSaveable(key) { mutableStateOf(seed?.tagline.orEmpty()) }
+    var synopsis by rememberSaveable(key) { mutableStateOf(seed?.synopsis.orEmpty()) }
+    var poster by rememberSaveable(key) { mutableStateOf(seed?.poster.orEmpty()) }
+    var status by rememberSaveable(key) { mutableStateOf(seed?.status?.takeIf { it.isNotBlank() } ?: "يُعرض") }
+    var freeEpisodes by rememberSaveable(key) { mutableStateOf(seed?.freeEpisodes ?: site.settings.freeEpisodesDefault) }
+    var unlockCost by rememberSaveable(key) { mutableStateOf(seed?.unlockCost ?: site.settings.unlockCostDefault) }
+    var published by rememberSaveable(key) { mutableStateOf(seed?.published != false) }
+    var genres by remember(key) { mutableStateOf(seed?.genres.orEmpty()) }
+    var showPosterField by remember { mutableStateOf(poster.isNotBlank()) }
+    var workingId by rememberSaveable(key) { mutableStateOf(seed?.id) }
+    var subtitles by rememberSaveable(key) { mutableStateOf(seed?.aiSubtitles ?: false) }
+    var normalize by rememberSaveable(key) { mutableStateOf(seed?.audioNormalize ?: false) }
+    var queue by remember { mutableStateOf(listOf<QueueEntry>()) }
+    var uploading by remember { mutableStateOf(false) }
+    var copyProgress by remember { mutableStateOf<Float?>(null) }
+    var pickError by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<Int?>(null) }
+    var scheduleMode by rememberSaveable(key) { mutableStateOf(false) }
+    var dayOffset by rememberSaveable(key) { mutableStateOf(0) }
+    var hour by rememberSaveable(key) { mutableStateOf(20) }
+    var announce by rememberSaveable(key) { mutableStateOf(true) }
+    var feature by rememberSaveable(key) { mutableStateOf(false) }
+    var commitNotice by remember { mutableStateOf<String?>(null) }
+
+    val posterClean = poster.trim()
+    val posterOk = posterClean.isEmpty() || posterClean.startsWith("https://") || posterClean.startsWith("http://")
+    val canSave = title.trim().length >= 2 && posterOk
+    val liveSeries = site.series.firstOrNull { it.id == workingId }
+        ?: site.series.firstOrNull { title.trim().isNotBlank() && it.title.trim() == title.trim() }
+    val episodes = (liveSeries?.videos ?: seed?.videos).orEmpty().sortedBy { it.n }
+    var editTitles by remember(episodes) { mutableStateOf(emptyMap<Int, String>()) }
+    val totalEpisodes = maxOf(seed?.episodeCount ?: 0, episodes.size, queue.maxOfOrNull { it.n } ?: 0)
+    val busy = uploading || queue.any { it.status == "queued" || it.status == "uploading" }
+    val canCommit = workingId != null && !busy && episodes.isNotEmpty() &&
+        episodes.all { it.src.startsWith("https://") && (it.duration ?: 0) > 0 } &&
+        (posterClean.startsWith("https://") || posterClean.startsWith("http://")) &&
+        title.trim().isNotEmpty() && tagline.trim().isNotEmpty() &&
+        freeEpisodes <= maxOf(episodes.size, 1)
+
+    fun buildSeries(idOverride: String? = workingId): Series {
+        val base = seed ?: Series()
+        return base.copy(
+            id = idOverride ?: base.id,
+            title = title.trim(),
+            tagline = tagline.trim(),
+            synopsis = synopsis.trim(),
+            genres = genres,
+            status = status,
+            freeEpisodes = freeEpisodes,
+            unlockCost = unlockCost,
+            published = published,
+            episodeCount = totalEpisodes,
+            poster = posterClean.takeIf { it.isNotEmpty() },
+            aiSubtitles = subtitles,
+            audioNormalize = normalize,
+            videos = if (episodes.isNotEmpty()) episodes else base.videos,
+        )
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val picked = uris.orEmpty()
+        if (picked.isEmpty()) return@rememberLauncherForActivityResult
+        if (workingId == null) {
+            pickError = "احفظ الهوية أولًا لبدء رفع الحلقات"
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            copyProgress = 0f
+            pickError = null
+            val added = mutableListOf<QueueEntry>()
+            val baseN = maxOf(totalEpisodes, episodes.maxOfOrNull { it.n } ?: 0, queue.maxOfOrNull { it.n } ?: 0)
+            picked.forEachIndexed { index, uri ->
+                try {
+                    val video = pickVideoFile(context, uri)
+                    val n = baseN + index + 1
+                    added += QueueEntry(
+                        n = n,
+                        file = video.file,
+                        displayName = video.displayName,
+                        size = video.size,
+                        seconds = video.seconds,
+                        height = video.height,
+                        title = "الحلقة $n",
+                    )
+                } catch (e: Exception) {
+                    pickError = e.message ?: "تعذّر فتح الملف المختار"
+                }
+                copyProgress = (index + 1).toFloat() / picked.size
+            }
+            queue = queue + added
+            copyProgress = null
+        }
+    }
+
+    suspend fun uploadOne(entry: QueueEntry) {
+        val id = liveSeries?.id ?: workingId ?: return
+        if (workingId != id) workingId = id
+        queue = queue.map { if (it.n == entry.n) it.copy(status = "uploading", progress = 0f, error = null) else it }
+        try {
+            val url = R2Upload.upload(
+                entry.file,
+                id,
+                entry.n,
+                onProgress = { p -> queue = queue.map { if (it.n == entry.n) it.copy(progress = p) else it } },
+                isCancelled = { queue.firstOrNull { it.n == entry.n }?.status == "cancelled" },
+            )
+            queue = queue.map { if (it.n == entry.n) it.copy(status = "done", progress = 1f, url = url) else it }
+            onSaveEpisode(
+                id,
+                EpisodeVideo(
+                    n = entry.n,
+                    src = url,
+                    title = entry.title.trim().takeIf { it.isNotEmpty() },
+                    hook = entry.hook.trim().takeIf { it.isNotEmpty() },
+                    duration = entry.seconds.takeIf { it > 0 },
+                    height = entry.height.takeIf { it > 0 },
+                    draft = true,
+                ),
+            )
+        } catch (e: Exception) {
+            queue = queue.map { if (it.n == entry.n) it.copy(status = "error", error = e.message ?: "فشل الرفع") else it }
+        }
+    }
+
+    fun startUploads(targets: List<QueueEntry>) {
+        if (workingId == null) {
+            pickError = "احفظ الهوية أولًا لبدء رفع الحلقات"
+            return
+        }
+        scope.launch {
+            uploading = true
+            targets.filter { it.status != "done" }.chunked(2).forEach { chunk ->
+                chunk.map { async { uploadOne(it) } }.awaitAll()
+            }
+            uploading = false
+        }
+    }
+
+    fun saveIdentity(goNext: Boolean) {
+        val series = buildSeries()
+        onSaveIdentity(series)
+        workingId = workingId ?: seriesSlug(series.title)
+        if (goNext) step = 1
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { if (step > 0) step -= 1 else onClose() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Fg, modifier = Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (seed == null) "إضافة مسلسل" else "تعديل المسلسل",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = Cairo,
+                    color = Heading,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    repeat(3) { i ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(if (i <= step) Rose else Surface2),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            StudioTag("${step + 1} / 3", Rose)
+        }
+
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("الهوية", "الحلقات", "النشر").forEachIndexed { index, label ->
+                        val stepEnabled = index == 0 || (canSave && workingId != null)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (index == step) Rose.copy(alpha = 0.18f) else Surface1)
+                                .border(
+                                    1.dp,
+                                    if (index == step) Rose.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable(enabled = stepEnabled) {
+                                    if (index == 0) step = 0 else { saveIdentity(goNext = false); step = index }
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${index + 1}. $label",
+                                fontSize = 9.sp,
+                                fontFamily = Cairo,
+                                color = if (index == step) RoseSoft else Muted,
+                                fontWeight = if (index == step) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (step == 0) {
+
+            item {
+                GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(3.dp).height(16.dp).clip(CircleShape).background(Rose))
+                        Spacer(Modifier.width(7.dp))
+                        Text("غلاف العمل", style = MaterialTheme.typography.titleMedium, color = Heading)
+                        Spacer(Modifier.weight(1f))
+                        StudioTag("9:16", RoseSoft)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row {
+                        Box(
+                            Modifier
+                                .width(104.dp)
+                                .aspectRatio(9f / 16f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Brush.linearGradient(listOf(Rose.copy(alpha = 0.5f), Violet.copy(alpha = 0.42f)))),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (posterOk && posterClean.isNotEmpty()) {
+                                AsyncImage(
+                                    model = posterClean,
+                                    contentDescription = "غلاف المسلسل",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Filled.Star, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("9:16", fontSize = 10.sp, fontFamily = Cairo, color = Color.White.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "غلاف عمودي يظهر في الصفحة الرئيسية وقوائم المشاهدة. أدخل رابط الصورة أو استبدله متى شئت.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Muted,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            StudioMiniButton(
+                                if (showPosterField) "إخفاء حقل الرابط" else "تغيير البوستر",
+                                Surface2,
+                                Fg,
+                                Modifier.fillMaxWidth(),
+                            ) { showPosterField = !showPosterField }
+                            if (posterClean.isNotEmpty() && posterOk) {
+                                Spacer(Modifier.height(6.dp))
+                                StudioMiniButton("إزالة الغلاف", Color.White.copy(alpha = 0.06f), Muted, Modifier.fillMaxWidth()) {
+                                    poster = ""
+                                }
+                            }
+                        }
+                    }
+                    if (showPosterField) {
+                        Spacer(Modifier.height(10.dp))
+                        AdminField("رابط الغلاف (https)", poster, { poster = it }, placeholder = "https://…/cover.jpg")
+                    }
+                    if (!posterOk) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("الرابط يجب أن يبدأ بـ http أو https", fontSize = 9.sp, fontFamily = Cairo, color = Danger)
+                    }
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(3.dp).height(16.dp).clip(CircleShape).background(Gold))
+                        Spacer(Modifier.width(7.dp))
+                        Text("الهوية والنص", style = MaterialTheme.typography.titleMedium, color = Heading)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    AdminField("اسم المسلسل", title, { title = it }, placeholder = "مثال: عقد آخر الليل")
+                    Spacer(Modifier.height(8.dp))
+                    AdminField("السطر الترويجي", tagline, { tagline = it }, placeholder = "سطر قصير يظهر أسفل العنوان")
+                    Spacer(Modifier.height(8.dp))
+                    AdminField("الملخص", synopsis, { synopsis = it }, minLines = 4, placeholder = "ملخص القصة…")
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "المعرّف يُشتق تلقائيًا من العنوان عند أول حفظ، ولا يتغيّر بعدها.",
+                        fontSize = 9.sp,
+                        fontFamily = Cairo,
+                        color = Muted,
+                    )
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                    Text("التصنيفات", style = MaterialTheme.typography.titleMedium, color = Heading)
+                    Spacer(Modifier.height(8.dp))
+                    seriesGenreOptions.chunked(4).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                            row.forEach { genre ->
+                                Chip(genre, genre in genres) {
+                                    genres = if (genre in genres) genres - genre else genres + genre
+                                }
+                            }
+                        }
+                    }
+                    if (genres.isEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("اختر تصنيفًا واحدًا على الأقل ليظهر العمل في التصفح.", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                    }
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                    Text("حالة العمل", style = MaterialTheme.typography.titleMedium, color = Heading)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        seriesStatusOptions.forEach { option ->
+                            Chip(option, status == option) { status = option }
+                        }
+                    }
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                    Text("قواعد الفتح", style = MaterialTheme.typography.titleMedium, color = Heading)
+                    Spacer(Modifier.height(10.dp))
+                    EditorCounter("حلقات مجانية", freeEpisodes, 0, { freeEpisodes = it })
+                    Spacer(Modifier.height(8.dp))
+                    EditorCounter("سعر فتح الحلقة (عملات)", unlockCost, 0, { unlockCost = it })
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "الحلقات: ${episodes.size} مرفوعة من $totalEpisodes مخططة — تُدار في خطوة الحلقات.",
+                        fontSize = 9.sp,
+                        fontFamily = Cairo,
+                        color = Muted,
+                    )
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("جاهز للعرض", style = MaterialTheme.typography.titleMedium, color = Heading)
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                if (published) "سيظهر المسلسل بعد ضغط «نشر» في المرحلة الثالثة." else "يُحفظ كمسودة مخفية عن الجمهور.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Muted,
+                            )
+                        }
+                        Switch(
+                            checked = published,
+                            onCheckedChange = { published = it },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Rose, uncheckedTrackColor = Surface2),
+                        )
+                    }
+                }
+            }
+
+                item {
+                    PrimaryButton(
+                        text = if (seed == null) "حفظ الهوية والمتابعة" else "حفظ الهوية",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = canSave,
+                        onClick = { saveIdentity(goNext = true) },
+                    )
+                    if (!canSave) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (title.trim().length < 2) "اكتب اسم المسلسل أولًا (حرفان على الأقل)." else "صحّح رابط الغلاف للمتابعة.",
+                            fontSize = 9.sp,
+                            fontFamily = Cairo,
+                            color = Danger,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+
+            if (step == 1) {
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .width(54.dp)
+                                    .aspectRatio(9f / 16f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Surface2),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (posterOk && posterClean.isNotEmpty()) {
+                                    AsyncImage(model = posterClean, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                } else {
+                                    Text("9:16", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(title.ifBlank { "بلا عنوان" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Cairo, color = Heading)
+                                Spacer(Modifier.height(3.dp))
+                                Text(genres.joinToString(" · ").ifBlank { "بلا تصنيف" }, fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                                Spacer(Modifier.height(3.dp))
+                                Text("${episodes.size} حلقة مرفوعة · ${status}", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                            }
+                            StudioMiniButton("تعديل", Surface2, Fg, Modifier) { step = 0 }
+                        }
+                    }
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(3.dp).height(16.dp).clip(CircleShape).background(Rose))
+                            Spacer(Modifier.width(7.dp))
+                            Text("رفع الحلقات", style = MaterialTheme.typography.titleMedium, color = Heading)
+                            Spacer(Modifier.weight(1f))
+                            StudioTag("${queue.count { it.status == "done" }} / ${queue.size}", Rose)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "اختر ملفات الحلقات دفعة واحدة (MP4/MKV/WEBM/MOV، حتى 8 جيجابايت للملف). ترقيم الحلقات تلقائي.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (copyProgress != null) {
+                            Text(
+                                "جارٍ تجهيز الملفات… ${((copyProgress ?: 0f) * 100).toInt()}%",
+                                fontSize = 10.sp,
+                                fontFamily = Cairo,
+                                color = RoseSoft,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface2)) {
+                                Box(Modifier.fillMaxWidth(copyProgress ?: 0f).height(4.dp).clip(CircleShape).background(Rose))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GhostButton("اختيار ملفات الحلقات", Modifier.weight(1f)) { picker.launch(arrayOf("video/*")) }
+                            if (queue.any { it.status != "done" }) {
+                                PrimaryButton(
+                                    "رفع الكل",
+                                    Modifier.weight(1f),
+                                    enabled = !busy && workingId != null,
+                                    onClick = { startUploads(queue) },
+                                )
+                            }
+                        }
+                        pickError?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(it, fontSize = 9.sp, fontFamily = Cairo, color = Danger)
+                        }
+                    }
+                }
+
+                if (queue.isNotEmpty()) {
+                    item {
+                        GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                            Text("طابور الرفع", style = MaterialTheme.typography.titleMedium, color = Heading)
+                            Spacer(Modifier.height(8.dp))
+                            queue.forEach { entry ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.size(26.dp).clip(CircleShape).background(Surface2),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text("${entry.n}", fontSize = 10.sp, fontFamily = Cairo, color = Fg) }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "${entry.displayName} · ${formatFileSize(entry.size)} · ${formatClock(entry.seconds)}",
+                                            fontSize = 9.sp,
+                                            fontFamily = Cairo,
+                                            color = Muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        when (entry.status) {
+                                            "uploading" -> {
+                                                Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Surface2)) {
+                                                    Box(Modifier.fillMaxWidth(entry.progress).height(3.dp).clip(CircleShape).background(Rose))
+                                                }
+                                                Spacer(Modifier.height(2.dp))
+                                                Text("جارٍ الرفع ${(entry.progress * 100).toInt()}%", fontSize = 8.sp, fontFamily = Cairo, color = RoseSoft)
+                                            }
+                                            "done" -> Text("تم الرفع ونُشر كمسودة", fontSize = 8.sp, fontFamily = Cairo, color = Green)
+                                            "error" -> Text(entry.error ?: "فشل الرفع", fontSize = 8.sp, fontFamily = Cairo, color = Danger)
+                                            "cancelled" -> Text("أُلغي", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                                            else -> Text("بانتظار الرفع", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    if (entry.status == "error" || entry.status == "cancelled" || entry.status == "queued") {
+                                        StudioMiniButton("↑", Surface2, Fg, Modifier) {
+                                            uploadOneRetry(scope, entry, ::uploadOne)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    StudioMiniButton("×", Color.White.copy(alpha = 0.06f), Muted, Modifier) {
+                                        if (entry.status == "done") {
+                                            (liveSeries?.id ?: workingId)?.let { onDeleteEpisode(it, entry.n) }
+                                        }
+                                        queue = queue.filterNot { it.n == entry.n }
+                                        entry.file.delete()
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                        Text("إعدادات الصوت والترجمة", style = MaterialTheme.typography.titleMedium, color = Heading)
+                        Spacer(Modifier.height(3.dp))
+                        Text("تُحفظ كإعداد على المسلسل، وتُطبَّق عند تجهيز الحلقات لاحقًا.", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("ترجمة AI للحلقات", fontSize = 11.sp, fontFamily = Cairo, color = Fg, modifier = Modifier.weight(1f))
+                            Switch(checked = subtitles, onCheckedChange = { subtitles = it }, colors = SwitchDefaults.colors(checkedTrackColor = Rose, uncheckedTrackColor = Surface2))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("موازنة الصوت -14 LUFS", fontSize = 11.sp, fontFamily = Cairo, color = Fg, modifier = Modifier.weight(1f))
+                            Switch(checked = normalize, onCheckedChange = { normalize = it }, colors = SwitchDefaults.colors(checkedTrackColor = Rose, uncheckedTrackColor = Surface2))
+                        }
+                    }
+                }
+
+                if (episodes.isNotEmpty()) {
+                    item {
+                        GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                            Text("الحلقات المرفوعة", style = MaterialTheme.typography.titleMedium, color = Heading)
+                            Spacer(Modifier.height(8.dp))
+                            episodes.forEach { episode ->
+                                val local = editTitles[episode.n] ?: episode.title ?: "الحلقة ${episode.n}"
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.size(26.dp).clip(CircleShape).background(Surface2),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text("${episode.n}", fontSize = 10.sp, fontFamily = Cairo, color = Fg) }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        OutlinedTextField(
+                                            value = local,
+                                            onValueChange = { editTitles = editTitles + (episode.n to it) },
+                                            singleLine = true,
+                                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.sp, fontFamily = Cairo, color = Fg),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            buildString {
+                                                append(formatClock(episode.duration ?: 0))
+                                                if (episode.n <= freeEpisodes) append(" · مجانية")
+                                                if (episode.vipAccess) append(" · VIP")
+                                                if ((episode.height ?: 0) >= 2160) append(" · 4K")
+                                                if (episode.draft) append(" · مسودة")
+                                            },
+                                            fontSize = 8.sp,
+                                            fontFamily = Cairo,
+                                            color = Muted,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    if (local != (episode.title ?: "الحلقة ${episode.n}")) {
+                                        StudioMiniButton("حفظ", Surface2, Fg, Modifier) {
+                                            (liveSeries?.id ?: workingId)?.let { id ->
+                                                onSaveEpisode(id, episode.copy(title = local.trim().takeIf { it.isNotEmpty() }))
+                                            }
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    StudioMiniButton("حذف", Color.White.copy(alpha = 0.06f), Muted, Modifier) { deleteTarget = episode.n }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GhostButton("السابق", Modifier.weight(1f)) { step = 0 }
+                        PrimaryButton(
+                            "التالي: النشر",
+                            Modifier.weight(1f),
+                            enabled = episodes.isNotEmpty() && !busy,
+                            onClick = { saveIdentity(goNext = false); step = 2 },
+                        )
+                    }
+                }
+            }
+
+            if (step == 2) {
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .width(48.dp)
+                                    .aspectRatio(9f / 16f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Surface2),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (posterOk && posterClean.isNotEmpty()) {
+                                    AsyncImage(model = posterClean, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                } else {
+                                    Text("9:16", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(title.ifBlank { "بلا عنوان" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = Cairo, color = Heading)
+                                Spacer(Modifier.height(3.dp))
+                                Text("${episodes.size} حلقة · ${freeEpisodes} مجانية · ${unlockCost} عملة لفتح الحلقة", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                                Spacer(Modifier.height(3.dp))
+                                Text("المعرّف: ${workingId ?: "—"}", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                        Text("فحص الجاهزية", style = MaterialTheme.typography.titleMedium, color = Heading)
+                        Spacer(Modifier.height(8.dp))
+                        AuditRow("الغلاف مضبوط", posterClean.startsWith("https://") || posterClean.startsWith("http://"))
+                        AuditRow("العنوان والسطر الترويجي موجودان", title.trim().isNotEmpty() && tagline.trim().isNotEmpty())
+                        AuditRow("كل الحلقات مرفوعة مع مدة", episodes.isNotEmpty() && episodes.all { it.src.startsWith("https://") && (it.duration ?: 0) > 0 })
+                        AuditRow("قواعد الفتح محددة", freeEpisodes <= maxOf(episodes.size, 1))
+                        AuditRow("لا يوجد رفع جارٍ", !busy)
+                    }
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                        Text("موعد النشر", style = MaterialTheme.typography.titleMedium, color = Heading)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Chip("نشر فوري الآن", !scheduleMode) { scheduleMode = false }
+                            Chip("جدولة النشر", scheduleMode) { scheduleMode = true }
+                        }
+                        if (scheduleMode) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("اليوم (بتوقيت مكة)", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf("اليوم", "غدًا", "بعد يومين", "بعد 3 أيام", "بعد 4 أيام").forEachIndexed { offset, label ->
+                                    Chip(label, dayOffset == offset) { dayOffset = offset }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text("الساعة", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                (18..23).forEach { h ->
+                                    Chip(if (h == 23) "23:00" else "$h:00", hour == h) { hour = h }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("الموعد: ${seriesScheduleIso(dayOffset, hour)}", fontSize = 9.sp, fontFamily = Cairo, color = RoseSoft)
+                        }
+                    }
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), radius = 18) {
+                        Text("الترويج", style = MaterialTheme.typography.titleMedium, color = Heading)
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("إشعار ترويجي للمشتركين", fontSize = 11.sp, fontFamily = Cairo, color = Fg)
+                                Text("يُنشئ إعلانًا بعنوان المسلسل وينشره فورًا.", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            }
+                            Switch(checked = announce, onCheckedChange = { announce = it }, colors = SwitchDefaults.colors(checkedTrackColor = Rose, uncheckedTrackColor = Surface2))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("تثبيت في البانر الرئيسي", fontSize = 11.sp, fontFamily = Cairo, color = Fg)
+                                Text("يبقى مثبتًا حتى تغيّره.", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            }
+                            Switch(checked = feature, onCheckedChange = { feature = it }, colors = SwitchDefaults.colors(checkedTrackColor = Rose, uncheckedTrackColor = Surface2))
+                        }
+                    }
+                }
+
+                item {
+                    PrimaryButton(
+                        text = if (scheduleMode) "اعتماد وجدولة النشر" else "اعتماد ونشر الآن",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = canCommit,
+                        onClick = {
+                            onCommit(
+                                buildSeries(workingId).copy(published = true),
+                                if (scheduleMode) seriesScheduleIso(dayOffset, hour) else null,
+                                announce,
+                                feature,
+                            )
+                            commitNotice = "تم الاعتماد"
+                            onClose()
+                        },
+                    )
+                    if (!canCommit) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            when {
+                                workingId == null -> "احفظ الهوية أولًا."
+                                busy -> "انتظر انتهاء الرفع الجاري."
+                                episodes.isEmpty() -> "أضف حلقة واحدة على الأقل."
+                                else -> "أكمل الفحص أعلاه قبل الاعتماد."
+                            },
+                            fontSize = 9.sp,
+                            fontFamily = Cairo,
+                            color = Danger,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    GhostButton("رجوع للحلقات", Modifier.fillMaxWidth()) { step = 1 }
+                }
+            }
+        }
+    }
+
+    deleteTarget?.let { n ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("حذف الحلقة $n؟", color = Heading) },
+            text = { Text("سيُحذف رابط الحلقة من المسلسل نهائيًا.", color = Muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    (liveSeries?.id ?: workingId)?.let { onDeleteEpisode(it, n) }
+                    queue = queue.filterNot { it.n == n }
+                    deleteTarget = null
+                }) { Text("حذف", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("إلغاء", color = Muted) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AuditRow(label: String, ok: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (ok) "✓" else "×", fontSize = 12.sp, color = if (ok) Green else Danger)
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontSize = 10.sp, fontFamily = Cairo, color = if (ok) Fg else Muted)
+    }
+}
+
+private fun uploadOneRetry(scope: kotlinx.coroutines.CoroutineScope, entry: QueueEntry, upload: suspend (QueueEntry) -> Unit) {
+    scope.launch { upload(entry) }
+}
+
+private fun episodeJson(episode: EpisodeVideo): JsonObject = buildJsonObject {
+    put("n", episode.n)
+    put("src", episode.src)
+    episode.title?.let { put("title", it) }
+    episode.duration?.let { put("duration", it) }
+    episode.hook?.let { put("hook", it) }
+    episode.poster?.let { put("poster", it) }
+    episode.height?.let { put("height", it) }
+    episode.publishAt?.let { put("publishAt", it) }
+    put("vipAccess", episode.vipAccess)
+    put("draft", episode.draft)
+}
+
+private fun seriesSlug(title: String): String =
+    title.trim().lowercase().replace(Regex("[^a-z0-9\\u0600-\\u06FF]+"), "-").trim('-')
+
+private fun seriesScheduleIso(dayOffset: Int, hour: Int): String {
+    val calendar = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Riyadh"))
+    calendar.add(java.util.Calendar.DAY_OF_YEAR, dayOffset)
+    val year = calendar.get(java.util.Calendar.YEAR)
+    val month = calendar.get(java.util.Calendar.MONTH) + 1
+    val day = calendar.get(java.util.Calendar.DAY_OF_MONTH)
+    return String.format(java.util.Locale.US, "%04d-%02d-%02dT%02d:00:00+03:00", year, month, day, hour)
+}
+
+private fun formatClock(seconds: Int): String {
+    if (seconds <= 0) return "--:--"
+    val minutes = seconds / 60
+    val rest = seconds % 60
+    return "%02d:%02d".format(minutes, rest)
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1f GB", bytes / 1_000_000_000.0)
+    bytes >= 1_000_000L -> String.format(java.util.Locale.US, "%.0f MB", bytes / 1_000_000.0)
+    else -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1_000.0)
+}
+
+private data class QueueEntry(
+    val n: Int,
+    val file: java.io.File,
+    val displayName: String,
+    val size: Long,
+    val seconds: Int,
+    val height: Int,
+    val title: String,
+    val hook: String = "",
+    val progress: Float = 0f,
+    val status: String = "queued",
+    val error: String? = null,
+    val url: String? = null,
+)
+
+@Composable
+private fun EditorCounter(label: String, value: Int, min: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 11.sp, fontFamily = Cairo, color = Muted, modifier = Modifier.weight(1f))
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(Surface2)
+                .clickable { onChange((value - 1).coerceAtLeast(min)) },
+            contentAlignment = Alignment.Center,
+        ) { Text("−", color = Fg, fontSize = 15.sp) }
+        Text(
+            "$value",
+            fontSize = 13.sp,
+            fontFamily = Cairo,
+            color = Heading,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(44.dp),
+        )
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(Surface2)
+                .clickable { onChange(value + 1) },
+            contentAlignment = Alignment.Center,
+        ) { Text("+", color = Fg, fontSize = 15.sp) }
+    }
+}
+
 @Composable
 private fun StudioHome(
     site: SiteData,
@@ -2087,6 +3147,8 @@ private fun StudioHome(
     onGoUpload: () -> Unit,
     onGoEpisodes: () -> Unit,
     onGoNotifications: () -> Unit,
+    onNewSeries: () -> Unit,
+    onEditSeries: (String) -> Unit,
     onTogglePublish: (String) -> Unit,
     onRefresh: () -> Unit,
     onPublish: () -> Unit,
@@ -2199,7 +3261,7 @@ private fun StudioHome(
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF1C0E18))
                     .border(1.dp, Rose.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                    .clickable(onClick = onGoUpload)
+                    .clickable(onClick = onNewSeries)
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2211,7 +3273,7 @@ private fun StudioHome(
                     }
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        "إضافة حلقة / فيلم عمودي جديد",
+                        "إضافة / تعديل مسلسل",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = Cairo,
@@ -2219,7 +3281,7 @@ private fun StudioHome(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "ارفع الفيديو والغلاف، وحدد المسلسل والحلقة والجدولة",
+                        "الغلاف العمودي، التصنيف، الحلقات المجانية والسعر والنشر",
                         fontSize = 10.sp,
                         fontFamily = Cairo,
                         color = Muted,
@@ -2296,7 +3358,7 @@ private fun StudioHome(
                     StudioSeriesCard(
                         series = series,
                         costDefault = site.settings.unlockCostDefault,
-                        onOpen = onGoEpisodes,
+                        onOpen = { onEditSeries(series.id) },
                         onToggle = { onTogglePublish(series.id) },
                     )
                     Spacer(Modifier.height(8.dp))

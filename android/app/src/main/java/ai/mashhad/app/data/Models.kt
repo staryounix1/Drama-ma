@@ -14,6 +14,7 @@ data class EpisodeVideo(
     val duration: Int? = null,
     val hook: String? = null,
     val poster: String? = null,
+    val height: Int? = null,
     val publishAt: String? = null,
     val vipAccess: Boolean = false,
     val draft: Boolean = false,
@@ -43,6 +44,9 @@ data class Series(
     val order: Int? = null,
     val videos: List<EpisodeVideo> = emptyList(),
     val defaultVideo: String? = null,
+    val poster: String? = null,
+    val aiSubtitles: Boolean = false,
+    val audioNormalize: Boolean = false,
 )
 
 data class Episode(
