@@ -67,6 +67,20 @@ function cleanEpisode(raw: EpisodeVideo): EpisodeVideo | null {
       : {}),
     ...(raw?.vipAccess ? { vipAccess: true } : {}),
     ...(raw?.draft ? { draft: true } : {}),
+    ...(num(raw?.hookAt, -1) >= 0 ? { hookAt: Math.round(num(raw.hookAt, 0)) } : {}),
+    ...(raw?.autoNext === false ? { autoNext: false } : {}),
+    ...(Array.isArray(raw?.subtitles)
+      ? {
+          subtitles: raw.subtitles
+            .map((cue) => ({
+              start: Math.max(0, num(cue?.start, 0)),
+              end: Math.max(0, num(cue?.end, 0)),
+              text: typeof cue?.text === "string" ? cue.text.trim() : "",
+            }))
+            .filter((cue) => cue.text.length > 0 && cue.end > cue.start)
+            .slice(0, 2000),
+        }
+      : {}),
   };
 }
 

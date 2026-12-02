@@ -18,6 +18,16 @@ data class EpisodeVideo(
     val publishAt: String? = null,
     val vipAccess: Boolean = false,
     val draft: Boolean = false,
+    val hookAt: Int? = null,
+    val autoNext: Boolean = true,
+    val subtitles: List<SubtitleCue> = emptyList(),
+)
+
+@Serializable
+data class SubtitleCue(
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+    val text: String = "",
 )
 
 @Serializable

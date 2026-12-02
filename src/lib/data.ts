@@ -26,6 +26,12 @@ export type Series = {
   poster?: string;
 };
 
+export type SubtitleCue = {
+  start: number;
+  end: number;
+  text: string;
+};
+
 export type EpisodeVideo = {
   n: number;
   src: string;
@@ -37,6 +43,9 @@ export type EpisodeVideo = {
   publishAt?: string;
   vipAccess?: boolean;
   draft?: boolean;
+  hookAt?: number;
+  autoNext?: boolean;
+  subtitles?: SubtitleCue[];
 };
 
 export function isEpisodeLive(video: EpisodeVideo, now = Date.now()): boolean {

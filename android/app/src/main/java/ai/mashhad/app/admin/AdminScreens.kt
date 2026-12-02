@@ -40,25 +40,35 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,11 +84,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import ai.mashhad.app.data.AdminSnapshot
 import ai.mashhad.app.data.Announcement
 import ai.mashhad.app.data.App
@@ -86,6 +101,7 @@ import ai.mashhad.app.data.EpisodeVideo
 import ai.mashhad.app.data.R2Upload
 import ai.mashhad.app.data.Series
 import ai.mashhad.app.data.SiteData
+import ai.mashhad.app.data.SubtitleCue
 import ai.mashhad.app.data.UserStore
 import ai.mashhad.app.data.VideoProbe
 import ai.mashhad.app.data.episodes
@@ -146,6 +162,10 @@ fun AdminRoot(
     var tab by rememberSaveable { mutableStateOf(0) }
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var editorSeedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var manageSeriesId by rememberSaveable { mutableStateOf<String?>(null) }
+    var uploadSeriesId by rememberSaveable { mutableStateOf<String?>(null) }
+    var replaceTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var editEpisodeTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val scope = rememberCoroutineScope()
 
     fun reload() {
@@ -238,7 +258,109 @@ fun AdminRoot(
             }
         }
         Box(Modifier.weight(1f)) {
-            if (editorOpen) {
+            val replace = replaceTarget
+            val replaceOwner = replace?.let { p -> current.series.firstOrNull { it.id == p.first } }
+            val editEpi = editEpisodeTarget
+            val editOwner = editEpi?.let { p -> current.series.firstOrNull { it.id == p.first } }
+            val manageSeries = manageSeriesId?.let { id -> current.series.firstOrNull { it.id == id } }
+            if (editEpi != null && editOwner != null) {
+                AdminEpisodeEdit(
+                    series = editOwner,
+                    episode = editOwner.videos.firstOrNull { it.n == editEpi.second }
+                        ?: EpisodeVideo(n = editEpi.second),
+                    onClose = { editEpisodeTarget = null },
+                    onSave = { updated ->
+                        send(
+                            buildJsonObject {
+                                put("action", "saveEpisode")
+                                put("seriesId", editOwner.id)
+                                put("episode", episodeJson(updated))
+                            },
+                            "حُفظت الحلقة ${updated.n}",
+                        )
+                        editEpisodeTarget = null
+                    },
+                )
+            } else if (replace != null && replaceOwner != null) {
+                AdminEpisodeReplace(
+                    series = replaceOwner,
+                    episode = replaceOwner.videos.firstOrNull { it.n == replace.second }
+                        ?: EpisodeVideo(n = replace.second),
+                    onClose = { replaceTarget = null },
+                    onSubmit = { updated, publish ->
+                        send(
+                            buildJsonObject {
+                                put("action", "saveEpisode")
+                                put("seriesId", replaceOwner.id)
+                                put("episode", episodeJson(updated))
+                            },
+                            "استُبدل فيديو الحلقة ${updated.n}",
+                            followUp = if (publish) {
+                                buildJsonObject {
+                                    put("action", "publishEpisode")
+                                    put("seriesId", replaceOwner.id)
+                                    put("n", updated.n)
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        replaceTarget = null
+                    },
+                )
+            } else if (manageSeries != null) {
+                AdminSeriesManage(
+                    series = manageSeries,
+                    onClose = { manageSeriesId = null },
+                    onSave = { series, publishNow ->
+                        send(
+                            buildJsonObject {
+                                put("action", "saveSeries")
+                                put("series", Json.encodeToJsonElement(Series.serializer(), series))
+                            },
+                            if (publishNow) "حُفظ المسلسل ونُشر" else "حُفظ المسلسل كمسودة",
+                            followUp = if (publishNow) buildJsonObject { put("action", "publish") } else null,
+                        )
+                    },
+                    onSaveEpisode = { id, episode ->
+                        send(
+                            buildJsonObject {
+                                put("action", "saveEpisode")
+                                put("seriesId", id)
+                                put("episode", episodeJson(episode))
+                            },
+                            "حُفظت الحلقة ${episode.n}",
+                        )
+                    },
+                    onDeleteEpisode = { id, n ->
+                        send(
+                            buildJsonObject {
+                                put("action", "deleteEpisode")
+                                put("seriesId", id)
+                                put("n", n)
+                            },
+                            "حُذفت الحلقة $n",
+                        )
+                    },
+                    onPublishEpisode = { id, n ->
+                        send(
+                            buildJsonObject {
+                                put("action", "publishEpisode")
+                                put("seriesId", id)
+                                put("n", n)
+                            },
+                            "نُشرت الحلقة $n",
+                        )
+                    },
+                    onGoUpload = {
+                        uploadSeriesId = manageSeries.id
+                        manageSeriesId = null
+                        tab = 1
+                    },
+                    onReplaceVideo = { n -> replaceTarget = manageSeries.id to n },
+                    onEditEpisode = { n -> editEpisodeTarget = manageSeries.id to n },
+                )
+            } else if (editorOpen) {
                 AdminSeriesEditor(
                     site = current,
                     seed = editorSeedId?.let { id -> current.series.firstOrNull { it.id == id } },
@@ -347,7 +469,7 @@ fun AdminRoot(
                     site = current,
                     changes = snapshot?.changes ?: 0,
                     draft = snapshot?.draft == true,
-                    onGoUpload = { tab = 1 },
+                    onGoUpload = { uploadSeriesId = null; tab = 1 },
                     onGoEpisodes = { tab = 2 },
                     onGoNotifications = { tab = 3 },
                     onNewSeries = {
@@ -355,8 +477,8 @@ fun AdminRoot(
                         editorOpen = true
                     },
                     onEditSeries = { id ->
-                        editorSeedId = id
-                        editorOpen = true
+                        manageSeriesId = id
+                        editorOpen = false
                     },
                     onTogglePublish = { id ->
                         send(buildJsonObject { put("action", "togglePublish"); put("id", id) }, "تم تبديل حالة النشر")
@@ -371,6 +493,7 @@ fun AdminRoot(
                 )
                 1 -> AdminUpload(
                     site = current,
+                    initialSeriesId = uploadSeriesId,
                     onSave = { seriesId, episode, message ->
                         send(
                             buildJsonObject {
@@ -1109,12 +1232,15 @@ private fun SeriesRow(series: Series, onTogglePublish: () -> Unit, onMoveUp: () 
 @Composable
 private fun AdminUpload(
     site: SiteData,
+    initialSeriesId: String? = null,
     onSave: (String, EpisodeVideo, String) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var seriesId by rememberSaveable { mutableStateOf(site.series.firstOrNull()?.id ?: "") }
+    var seriesId by rememberSaveable {
+        mutableStateOf(initialSeriesId ?: site.series.firstOrNull()?.id ?: "")
+    }
     var number by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
     var hook by rememberSaveable { mutableStateOf("") }
@@ -3042,6 +3168,2000 @@ private fun AdminSeriesEditor(
 }
 
 @Composable
+private fun AdminSeriesManage(
+    series: Series,
+    onClose: () -> Unit,
+    onSave: (Series, Boolean) -> Unit,
+    onSaveEpisode: (String, EpisodeVideo) -> Unit,
+    onDeleteEpisode: (String, Int) -> Unit,
+    onPublishEpisode: (String, Int) -> Unit,
+    onReplaceVideo: (Int) -> Unit,
+    onEditEpisode: (Int) -> Unit,
+    onGoUpload: () -> Unit,
+) {
+    val videos = remember(series.videos) { series.videos.sortedBy { it.n } }
+    val poster = series.poster?.takeIf { it.startsWith("http") }
+    var tab by rememberSaveable(series.id) { mutableStateOf(0) }
+    var title by rememberSaveable(series.id) { mutableStateOf(series.title) }
+    var tagline by rememberSaveable(series.id) { mutableStateOf(series.tagline) }
+    var synopsis by rememberSaveable(series.id) { mutableStateOf(series.synopsis) }
+    var castText by rememberSaveable(series.id) { mutableStateOf(series.cast.joinToString("، ")) }
+    var genres by remember(series.id) { mutableStateOf(series.genres) }
+    var newGenre by remember { mutableStateOf("") }
+    var freeEpisodes by rememberSaveable(series.id) { mutableStateOf(series.freeEpisodes) }
+    var unlockCost by rememberSaveable(series.id) { mutableStateOf(series.unlockCost) }
+    var subtitles by rememberSaveable(series.id) { mutableStateOf(series.aiSubtitles) }
+    var normalize by rememberSaveable(series.id) { mutableStateOf(series.audioNormalize) }
+    var visibility by rememberSaveable(series.id) {
+        mutableStateOf(
+            when {
+                series.status.contains("VIP") -> "vip"
+                series.published == false -> if (series.status.contains("أرشيف")) "archived" else "paused"
+                else -> "active"
+            },
+        )
+    }
+    var deleteTarget by remember { mutableStateOf<EpisodeVideo?>(null) }
+
+    val shown = visibility == "active" || visibility == "vip"
+    val liveCount = videos.count { !it.draft && it.publishAt == null }
+    val draftCount = videos.count { it.draft }
+
+    fun buildSeries(): Series {
+        val statusText = when (visibility) {
+            "active" -> "يُعرض"
+            "vip" -> "حصري VIP"
+            "archived" -> "مؤرشف"
+            else -> "موقوف"
+        }
+        return series.copy(
+            title = title.trim().ifBlank { series.title },
+            tagline = tagline.trim(),
+            synopsis = synopsis.trim(),
+            genres = genres,
+            cast = castText.split("،", ",").map { it.trim() }.filter { it.isNotBlank() },
+            freeEpisodes = freeEpisodes.coerceIn(0, videos.size),
+            unlockCost = unlockCost.coerceAtLeast(1),
+            aiSubtitles = subtitles,
+            audioNormalize = normalize,
+            status = statusText,
+            published = shown,
+            episodeCount = maxOf(series.episodeCount, videos.size),
+        )
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Fg, modifier = Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "إدارة المسلسل",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = Cairo,
+                    color = Heading,
+                )
+                Text("عمليات الاستوديو · تعديل ونشر", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+            }
+            Box(
+                Modifier.size(30.dp).clip(CircleShape).background(Rose.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    title.trim().take(1).ifBlank { "م" },
+                    fontSize = 12.sp,
+                    fontFamily = Cairo,
+                    color = Rose,
+                    fontWeight = FontWeight.Black,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, null, tint = Muted, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background((if (shown) Green else Rose).copy(alpha = 0.10f))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.Warning,
+                null,
+                tint = if (shown) Green else Rose,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (shown) "المسلسل منشور الآن" else "المسلسل غير منشور",
+                    fontSize = 10.sp,
+                    fontFamily = Cairo,
+                    fontWeight = FontWeight.Bold,
+                    color = if (shown) Green else Rose,
+                )
+                Text(
+                    if (shown) "التعديلات تُحفظ كمسودة حتى تنشرها" else "يظهر لك فقط حتى تنشره",
+                    fontSize = 8.sp,
+                    fontFamily = Cairo,
+                    color = Muted,
+                )
+            }
+        }
+
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 158.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row {
+                            Box(
+                                Modifier
+                                    .width(88.dp)
+                                    .aspectRatio(9f / 14f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Surface2),
+                            ) {
+                                if (poster != null) {
+                                    AsyncImage(
+                                        model = poster,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Star,
+                                        null,
+                                        tint = Muted.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(20.dp).align(Alignment.Center),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    StudioTag(
+                                        if (shown) "● معروض" else "● مسودة",
+                                        if (shown) Green else Gold,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        series.id.take(12).uppercase(),
+                                        fontSize = 8.sp,
+                                        fontFamily = Cairo,
+                                        color = Muted,
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    title.ifBlank { series.title },
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = Cairo,
+                                    color = Heading,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    "الموسم الأول" + if (genres.isNotEmpty()) " • " + genres.take(2).joinToString(" • ") else "",
+                                    fontSize = 9.sp,
+                                    fontFamily = Cairo,
+                                    color = Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StudioTag("الغلاف العمودي 9:16", Violet)
+                                    if (visibility == "vip") StudioTag("حصري VIP", Gold)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioStatBox(videos.size.toString(), "الحلقة", Modifier.weight(1f))
+                            StudioStatBox(formatViews(series.views), "المشاهدات", Modifier.weight(1f))
+                            StudioStatBox(liveCount.toString(), "مباشرة", Modifier.weight(1f))
+                            StudioStatBox(draftCount.toString(), "مسودات", Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Visibility, null, tint = Rose, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "حالة العرض والظهور",
+                                fontSize = 11.sp,
+                                fontFamily = Cairo,
+                                color = Heading,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text("خيار واحد نشط في كل وقت", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ManageVisibilityPill(
+                                "نشط ومعروض",
+                                "متاح في التطبيق",
+                                visibility == "active",
+                                Green,
+                                Modifier.weight(1f),
+                            ) { visibility = "active" }
+                            ManageVisibilityPill(
+                                "موقوف مؤقتًا",
+                                "مخفي عن الجمهور",
+                                visibility == "paused",
+                                Rose,
+                                Modifier.weight(1f),
+                            ) { visibility = "paused" }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ManageVisibilityPill(
+                                "حصري VIP",
+                                "لمشتركي VIP فقط",
+                                visibility == "vip",
+                                Gold,
+                                Modifier.weight(1f),
+                            ) { visibility = "vip" }
+                            ManageVisibilityPill(
+                                "مؤرشف بالأرشيف",
+                                "محفوظ بلا عرض",
+                                visibility == "archived",
+                                Muted,
+                                Modifier.weight(1f),
+                            ) { visibility = "archived" }
+                        }
+                    }
+                }
+
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf("البيانات الأساسية", "الحلقات (${videos.size})", "التسعير والقفل").forEachIndexed { i, label ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (tab == i) Rose.copy(alpha = 0.18f) else Color.Transparent)
+                                    .clickable { tab = i }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 9.sp,
+                                    fontFamily = Cairo,
+                                    color = if (tab == i) Rose else Muted,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (tab == 0) {
+                    item {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Surface1)
+                                .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                                .padding(12.dp),
+                        ) {
+                            SectionHeading(Icons.Filled.Edit, "بيانات وهوية العمل", Rose)
+                            Spacer(Modifier.height(10.dp))
+                            AdminField("اسم المسلسل", title, { title = it }, Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AdminField(
+                                    "سطر الوصف التسويقي",
+                                    tagline,
+                                    { tagline = it.take(140) },
+                                    Modifier.weight(1f),
+                                    placeholder = "سطر قصير يظهر تحت الغلاف",
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("${tagline.length} / 140", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            AdminField(
+                                "الملخص",
+                                synopsis,
+                                { synopsis = it.take(320) },
+                                Modifier.fillMaxWidth(),
+                                minLines = 4,
+                                placeholder = "ملخص يجذب المشاهد في 3 أسطر",
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text("التصنيفات", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                            Spacer(Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                genres.chunked(3).forEach { row ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        row.forEach { g ->
+                                            Box(
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Rose.copy(alpha = 0.16f))
+                                                    .border(1.dp, Rose.copy(alpha = 0.4f), CircleShape)
+                                                    .clickable { genres = genres - g }
+                                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                            ) {
+                                                Text("$g  ×", fontSize = 9.sp, fontFamily = Cairo, color = RoseSoft)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AdminField(
+                                    "إضافة تصنيف",
+                                    newGenre,
+                                    { newGenre = it },
+                                    Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                StudioMiniButton(
+                                    "إضافة",
+                                    Rose,
+                                    Color.White,
+                                    Modifier,
+                                ) {
+                                    val g = newGenre.trim()
+                                    if (g.isNotBlank() && !genres.contains(g)) genres = genres + g
+                                    newGenre = ""
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            AdminField(
+                                "الأبطال الرئيسيون (افصل بفاصلة)",
+                                castText,
+                                { castText = it },
+                                Modifier.fillMaxWidth(),
+                                placeholder = "مثال: أحمد، سارة",
+                            )
+                        }
+                    }
+                }
+
+                if (tab == 1) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "إدارة حلقات المسلسل",
+                                    fontSize = 11.sp,
+                                    fontFamily = Cairo,
+                                    color = Heading,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "${videos.size} حلقة · $draftCount مسودة · $liveCount مباشرة",
+                                    fontSize = 8.sp,
+                                    fontFamily = Cairo,
+                                    color = Muted,
+                                )
+                            }
+                            StudioMiniButton("+ إضافة حلقة", Rose, Color.White, Modifier, onGoUpload)
+                        }
+                    }
+                    items(videos, key = { it.n }) { v ->
+                        val locked = v.n > freeEpisodes
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Surface1)
+                                .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(46.dp)
+                                    .aspectRatio(9f / 14f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Surface2),
+                            ) {
+                                val epPoster = (v.poster ?: poster)?.takeIf { it.startsWith("http") }
+                                if (epPoster != null) {
+                                    AsyncImage(
+                                        model = epPoster,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Text(
+                                        v.n.toString(),
+                                        fontSize = 13.sp,
+                                        fontFamily = Cairo,
+                                        fontWeight = FontWeight.Black,
+                                        color = Muted,
+                                        modifier = Modifier.align(Alignment.Center),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "الحلقة ${v.n}" + (v.title?.let { " · $it" } ?: ""),
+                                    fontSize = 10.sp,
+                                    fontFamily = Cairo,
+                                    color = Fg,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    formatClock(v.duration ?: 0) + " · " + if (locked) "مقفلة · $unlockCost عملة" else "مجانية",
+                                    fontSize = 8.sp,
+                                    fontFamily = Cairo,
+                                    color = Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (locked) StudioTag("مقفلة", Gold)
+                                    if (v.vipAccess) StudioTag("VIP", Violet)
+                                    if ((v.height ?: 0) >= 2160) StudioTag("4K", Green)
+                                    if (v.draft) StudioTag("مسودة", Gold)
+                                    if (v.publishAt != null) StudioTag("مجدول", Violet)
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Row {
+                                    StudioMiniButton("تعديل", Surface2, Fg, Modifier) {
+                                        onEditEpisode(v.n)
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    StudioMiniButton("استبدال", Violet.copy(alpha = 0.2f), Violet, Modifier) {
+                                        onReplaceVideo(v.n)
+                                    }
+                                }
+                                if (v.draft) {
+                                    Spacer(Modifier.height(4.dp))
+                                    StudioMiniButton("نشر", Green.copy(alpha = 0.2f), Green, Modifier) {
+                                        onPublishEpisode(series.id, v.n)
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                StudioMiniButton("حذف", Danger.copy(alpha = 0.14f), Danger, Modifier) {
+                                    deleteTarget = v
+                                }
+                            }
+                        }
+                    }
+                    if (videos.isEmpty()) {
+                        item {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Surface1)
+                                    .padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text("لا حلقات مرفوعة بعد", fontSize = 10.sp, fontFamily = Cairo, color = Muted)
+                            }
+                        }
+                    }
+                }
+
+                if (tab == 2) {
+                    item {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Surface1)
+                                .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                                .padding(12.dp),
+                        ) {
+                            SectionHeading(Icons.Filled.AttachMoney, "التسعير والقفل", Gold)
+                            Spacer(Modifier.height(10.dp))
+                            EditorCounter(
+                                "الحلقات المجانية",
+                                value = freeEpisodes,
+                                min = 0,
+                                onChange = { freeEpisodes = it.coerceIn(0, videos.size) },
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            EditorCounter(
+                                "سعر فتح الحلقة (عملة)",
+                                value = unlockCost,
+                                min = 1,
+                                onChange = { unlockCost = it },
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "السعر يطبّق على كل حلقة بعد الحلقات المجانية.",
+                                fontSize = 8.sp,
+                                fontFamily = Cairo,
+                                color = Muted,
+                            )
+                        }
+                    }
+                    item {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Surface1)
+                                .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                                .padding(12.dp),
+                        ) {
+                            SectionHeading(Icons.Filled.Settings, "خيارات العرض", Violet)
+                            Spacer(Modifier.height(10.dp))
+                            ManageToggleRow("ترجمة AI تلقائية", "تُضاف عند توفرها للحلقة", subtitles) { subtitles = it }
+                            Spacer(Modifier.height(8.dp))
+                            ManageToggleRow("موازنة الصوت", "تطبيع مستوى الصوت بين الحلقات", normalize) { normalize = it }
+                        }
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        SectionHeading(Icons.Filled.Check, "الحماية والحقوق الرقمية", Green)
+                        Spacer(Modifier.height(8.dp))
+                        val httpsOk = videos.isNotEmpty() && videos.all { it.src.startsWith("https") }
+                        val hd4k = videos.count { (it.height ?: 0) >= 2160 }
+                        AuditRow("كل روابط الفيديو عبر HTTPS", httpsOk)
+                        AuditRow("حلقات 4K ($hd4k)", hd4k > 0)
+                        AuditRow("حلقات مقفلة (${videos.count { it.n > freeEpisodes }})", true)
+                        AuditRow("حلقات بدون اسم (${
+                            videos.count { it.title.isNullOrBlank() }
+                        })", videos.none { it.title.isNullOrBlank() })
+                    }
+                }
+            }
+
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Ink.copy(alpha = 0.97f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                PrimaryButton("حفظ وتحديث التغييرات فورًا", Modifier.fillMaxWidth()) {
+                    onSave(buildSeries(), true)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton("حفظ كمسودة", Modifier.weight(1f)) {
+                        onSave(buildSeries(), false)
+                    }
+                    GhostButton("إيقاف العرض", Modifier.weight(1f)) {
+                        visibility = "paused"
+                        onSave(buildSeries().copy(published = false, status = "موقوف"), false)
+                    }
+                }
+            }
+        }
+    }
+
+    val removing = deleteTarget
+    if (removing != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("حذف الحلقة ${removing.n}؟", style = MaterialTheme.typography.titleMedium) },
+            text = { Text("سيُحذف سجل الحلقة من المسلسل. لا يمكن التراجع.", style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteEpisode(series.id, removing.n)
+                    deleteTarget = null
+                }) { Text("حذف", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("إلغاء", color = Muted) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionHeading(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    color: Color,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(color.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = color, modifier = Modifier.size(13.dp))
+        }
+        Spacer(Modifier.width(7.dp))
+        Text(text, fontSize = 11.sp, fontFamily = Cairo, color = Heading, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ManageVisibilityPill(
+    label: String,
+    hint: String,
+    active: Boolean,
+    color: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) color.copy(alpha = 0.18f) else Surface2)
+            .border(1.dp, if (active) color.copy(alpha = 0.6f) else Line, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(14.dp).clip(CircleShape).background(if (active) color else Surface1),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (active) Icon(Icons.Filled.Check, null, tint = Ink, modifier = Modifier.size(9.dp))
+        }
+        Spacer(Modifier.width(6.dp))
+        Column {
+            Text(
+                label,
+                fontSize = 9.sp,
+                fontFamily = Cairo,
+                color = if (active) color else Fg,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                hint,
+                fontSize = 7.sp,
+                fontFamily = Cairo,
+                color = Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManageToggleRow(
+    label: String,
+    hint: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 10.sp, fontFamily = Cairo, color = Fg, fontWeight = FontWeight.Bold)
+            Text(hint, fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Rose,
+                uncheckedThumbColor = Muted,
+                uncheckedTrackColor = Surface2,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun AdminEpisodeReplace(
+    series: Series,
+    episode: EpisodeVideo,
+    onClose: () -> Unit,
+    onSubmit: (EpisodeVideo, Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentName = remember(episode.src) { fileNameOf(episode.src) }
+
+    var localFile by remember { mutableStateOf<File?>(null) }
+    var localName by remember { mutableStateOf("") }
+    var localSize by remember { mutableStateOf(0L) }
+    var localSeconds by remember { mutableStateOf(episode.duration ?: 0) }
+    var localHeight by remember { mutableStateOf<Int?>(null) }
+    var copying by remember { mutableStateOf<Float?>(null) }
+    var uploading by remember { mutableStateOf<Float?>(null) }
+    var cancelUpload by remember { mutableStateOf(false) }
+    var uploadError by remember { mutableStateOf<String?>(null) }
+
+    var keepHook by rememberSaveable(episode.n) { mutableStateOf(true) }
+    var keepTitle by rememberSaveable(episode.n) { mutableStateOf(true) }
+    var updateQuality by rememberSaveable(episode.n) { mutableStateOf(true) }
+    var publishNow by rememberSaveable(episode.n) { mutableStateOf(episode.draft) }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                uploadError = null
+                copying = 0f
+                try {
+                    val (file, seconds) = copyPickedVideo(context, uri) { p -> copying = p }
+                    localFile = file
+                    localName = file.name
+                    localSize = file.length()
+                    localSeconds = seconds
+                    localHeight = readVideoHeight(file)
+                } catch (e: Exception) {
+                    uploadError = e.message ?: "تعذّر نسخ الملف المختار"
+                }
+                copying = null
+            }
+        }
+    }
+
+    val checks = listOf(
+        "امتداد فيديو مدعوم" to listOf("mp4", "mov", "mkv", "webm")
+            .any { localName.lowercase().endsWith(".$it") },
+        "أبعاد عمودية مناسبة (9:16)" to ((localHeight ?: 0) >= 1000),
+        "المدة مطابقة تقريبًا للأصل" to (
+            episode.duration == null || localSeconds == 0 ||
+                kotlin.math.abs(localSeconds - (episode.duration ?: 0)) <= 10
+            ),
+    )
+    val match = if (localFile == null) 0 else checks.count { it.second } * 100 / checks.size
+    val busy = copying != null || uploading != null
+
+    fun submit() {
+        val file = localFile ?: return
+        uploadError = null
+        cancelUpload = false
+        scope.launch {
+            var finalSrc = "file://${file.absolutePath}"
+            if (R2Upload.configured) {
+                uploading = 0f
+                try {
+                    finalSrc = R2Upload.upload(
+                        file = file,
+                        seriesId = series.id,
+                        episodeNumber = episode.n,
+                        onProgress = { p -> uploading = p },
+                        isCancelled = { cancelUpload },
+                    )
+                } catch (e: Exception) {
+                    uploadError = if (cancelUpload) "أُلغي الرفع" else (e.message ?: "تعذّر رفع الفيديو")
+                    uploading = null
+                    return@launch
+                }
+                uploading = null
+                if (file.absolutePath.startsWith(context.filesDir.absolutePath)) file.delete()
+            }
+            val updated = episode.copy(
+                src = finalSrc,
+                duration = if (localSeconds > 0) localSeconds else episode.duration,
+                height = if (updateQuality) localHeight ?: episode.height else episode.height,
+                hook = if (keepHook) episode.hook else null,
+                title = if (keepTitle) episode.title else null,
+            )
+            onSubmit(updated, publishNow && episode.draft)
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Fg, modifier = Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("عمليات الاستوديو", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                Text(
+                    "Upload Episode Modal",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = Cairo,
+                    color = Heading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).background(Rose.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    series.title.take(1).ifBlank { "م" },
+                    fontSize = 11.sp,
+                    fontFamily = Cairo,
+                    color = Rose,
+                    fontWeight = FontWeight.Black,
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, null, tint = Muted, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 150.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    StudioTag("● البيانات محفوظة ولن تُفقد", Green)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    episode.title?.let { "الحلقة ${episode.n} — $it" } ?: "الحلقة ${episode.n}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = Cairo,
+                                    color = Heading,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    series.title + if (series.genres.isNotEmpty()) " · " + series.genres.take(2).joinToString(" · ") else "",
+                                    fontSize = 9.sp,
+                                    fontFamily = Cairo,
+                                    color = Muted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                Modifier
+                                    .width(64.dp)
+                                    .aspectRatio(9f / 13f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Surface2),
+                            ) {
+                                val art = (episode.poster ?: series.poster)?.takeIf { it.startsWith("http") }
+                                if (art != null) {
+                                    AsyncImage(
+                                        model = art,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(3.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Ink.copy(alpha = 0.75f))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        formatClock(episode.duration ?: 0),
+                                        fontSize = 7.sp,
+                                        fontFamily = Cairo,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioStatBox(formatClock(episode.duration ?: 0), "المدة", Modifier.weight(1f))
+                            StudioStatBox(
+                                episode.height?.let { "${it}p" } ?: "—",
+                                "الجودة",
+                                Modifier.weight(1f),
+                            )
+                            StudioStatBox(if (episode.draft) "مسودة" else "منشورة", "الحالة", Modifier.weight(1f))
+                            StudioStatBox(
+                                if (episode.n > series.freeEpisodes) "مقفلة" else "مجانية",
+                                "القفل",
+                                Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Text(
+                        "مقارنة ملف الفيديو",
+                        fontSize = 11.sp,
+                        fontFamily = Cairo,
+                        color = Heading,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                    )
+                }
+
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Surface2),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, null, tint = Muted, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                currentName,
+                                fontSize = 9.sp,
+                                fontFamily = Cairo,
+                                color = Fg,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                listOfNotNull(
+                                    episode.height?.let { "${it}p" },
+                                    "01:28".let { formatClock(episode.duration ?: 0) },
+                                    if (episode.src.startsWith("https")) "HTTPS" else "ملف محلي",
+                                ).joinToString(" · "),
+                                fontSize = 8.sp,
+                                fontFamily = Cairo,
+                                color = Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        StudioTag("الحالي", Muted)
+                        Spacer(Modifier.width(6.dp))
+                        StudioTag(if (episode.src.startsWith("https")) "رابط آمن" else "بدون سحابة", if (episode.src.startsWith("https")) Green else Gold)
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Surface1)
+                            .border(1.dp, Rose.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "الملف البديل المرفوع",
+                                    fontSize = 10.sp,
+                                    fontFamily = Cairo,
+                                    color = Heading,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "9:16 · MP4, MOV, MKV حتى 8 جيجابايت",
+                                    fontSize = 8.sp,
+                                    fontFamily = Cairo,
+                                    color = Muted,
+                                )
+                            }
+                            StudioMiniButton(
+                                if (localFile == null) "اختيار ملف" else "تغيير الملف",
+                                Surface2,
+                                Fg,
+                                Modifier,
+                            ) { filePicker.launch(arrayOf("video/*")) }
+                        }
+                        Spacer(Modifier.height(10.dp))
+
+                        if (localFile == null) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Surface2)
+                                    .border(1.dp, Line, RoundedCornerShape(12.dp))
+                                    .clickable { filePicker.launch(arrayOf("video/*")) }
+                                    .padding(vertical = 14.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Upload, null, tint = Rose, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (copying != null) "جارٍ نسخ الملف…" else "لم يُختر ملف بعد — اضغط للاختيار",
+                                    fontSize = 9.sp,
+                                    fontFamily = Cairo,
+                                    color = if (copying != null) Rose else Muted,
+                                )
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        localName,
+                                        fontSize = 9.sp,
+                                        fontFamily = Cairo,
+                                        color = Fg,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        listOfNotNull(
+                                            localHeight?.let { "${it}p" },
+                                            formatClock(localSeconds),
+                                            formatSize(localSize),
+                                        ).joinToString(" · "),
+                                        fontSize = 8.sp,
+                                        fontFamily = Cairo,
+                                        color = Muted,
+                                    )
+                                }
+                                Box(
+                                    Modifier.size(42.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (copying != null || uploading != null) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(38.dp),
+                                            color = Gold,
+                                            strokeWidth = 3.dp,
+                                        )
+                                        Text(
+                                            "${(((uploading ?: copying ?: 0f)) * 100).toInt()}%",
+                                            fontSize = 8.sp,
+                                            fontFamily = Cairo,
+                                            color = Gold,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .border(3.dp, if (match == 100) Green else Gold, CircleShape),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                "$match%",
+                                                fontSize = 9.sp,
+                                                fontFamily = Cairo,
+                                                color = if (match == 100) Green else Gold,
+                                                fontWeight = FontWeight.Black,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            checks.forEach { (label, ok) ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        if (ok) Icons.Filled.Check else Icons.Filled.Close,
+                                        null,
+                                        tint = if (ok) Green else Danger,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(label, fontSize = 8.sp, fontFamily = Cairo, color = if (ok) Muted else Danger)
+                                }
+                            }
+                            if (uploading != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface2)) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(uploading ?: 0f)
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(Gold),
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "جارٍ رفع الملف إلى R2…",
+                                        fontSize = 8.sp,
+                                        fontFamily = Cairo,
+                                        color = Muted,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StudioMiniButton("إلغاء", Danger.copy(alpha = 0.14f), Danger, Modifier) {
+                                        cancelUpload = true
+                                    }
+                                }
+                            }
+                        }
+
+                        val err = uploadError
+                        if (err != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(err, fontSize = 8.sp, fontFamily = Cairo, color = Danger)
+                        }
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        SectionHeading(Icons.Filled.Settings, "خيارات المزامنة والحفاظ على الإعدادات", Rose)
+                        Spacer(Modifier.height(10.dp))
+                        ManageToggleRow(
+                            "الاحتفاظ بعنوان الحلقة الحالي",
+                            episode.title ?: "لا يوجد عنوان محفوظ",
+                            keepTitle,
+                        ) { keepTitle = it }
+                        Spacer(Modifier.height(8.dp))
+                        ManageToggleRow(
+                            "الاحتفاظ بعلامة نقطة التشويق",
+                            episode.hook ?: "لا توجد نقطة تشويق محفوظة",
+                            keepHook,
+                        ) { keepHook = it }
+                        Spacer(Modifier.height(8.dp))
+                        ManageToggleRow(
+                            "تحديث الجودة والأبعاد من الملف الجديد",
+                            localHeight?.let { "سيُحفظ الارتفاع ${it}p" } ?: "يُقرأ من الفيديو البديل",
+                            updateQuality,
+                        ) { updateQuality = it }
+                        if (episode.draft) {
+                            Spacer(Modifier.height(8.dp))
+                            ManageToggleRow(
+                                "نشر الحلقة فور الاستبدال",
+                                "الحلقة مسودة الآن وستظهر للجمهور",
+                                publishNow,
+                            ) { publishNow = it }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "الحلقات والتعليقات المرتبطة بالحلقة تبقى كما هي.",
+                            fontSize = 8.sp,
+                            fontFamily = Cairo,
+                            color = Muted,
+                        )
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                            .padding(12.dp),
+                    ) {
+                        SectionHeading(Icons.Filled.Check, "الحماية والحقوق الرقمية", Green)
+                        Spacer(Modifier.height(8.dp))
+                        AuditRow("الفيديو الحالي عبر HTTPS", episode.src.startsWith("https"))
+                        AuditRow("الملف البديل جاهز للرفع", localFile != null)
+                        AuditRow("المدة مطابقة للأصل", match == 100 || localFile == null)
+                    }
+                }
+            }
+
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Ink.copy(alpha = 0.97f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                PrimaryButton(
+                    if (uploading != null) "جارٍ الرفع…" else "استبدال الفيديو وتحديث البث فورًا",
+                    Modifier.fillMaxWidth(),
+                    enabled = localFile != null && !busy,
+                ) { submit() }
+                Spacer(Modifier.height(8.dp))
+                GhostButton("إلغاء والعودة للحلقة", Modifier.fillMaxWidth(), onClose)
+            }
+        }
+    }
+}
+
+private fun fileNameOf(url: String): String {
+    val tail = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() }
+        ?: url.substringAfterLast('/').takeIf { it.isNotBlank() }
+        ?: "فيديو الحلقة"
+    return Uri.decode(tail)
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1_073_741_824L -> String.format(java.util.Locale.US, "%.1fGB", bytes / 1_073_741_824.0)
+    bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1fMB", bytes / 1_048_576.0)
+    bytes >= 1024L -> "${bytes / 1024}KB"
+    else -> "${bytes}B"
+}
+
+private fun readVideoHeight(file: File): Int? = runCatching {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(file.absolutePath)
+        val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+        val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+        val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        if (w == null || h == null) null else if (rotation == 90 || rotation == 270) w else h
+    } finally {
+        retriever.release()
+    }
+}.getOrNull()
+
+@Composable
+private fun AdminEpisodeEdit(
+    series: Series,
+    episode: EpisodeVideo,
+    onClose: () -> Unit,
+    onSave: (EpisodeVideo) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val knownDuration = episode.duration ?: 0
+
+    var hookAt by rememberSaveable(episode.n) {
+        mutableIntStateOf(episode.hookAt ?: (knownDuration * 4 / 5))
+    }
+    var cues by remember(episode.n) { mutableStateOf(episode.subtitles.sortedBy { it.start }) }
+    var autoNextEp by rememberSaveable(episode.n) { mutableStateOf(episode.autoNext) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableLongStateOf(0L) }
+    var total by remember { mutableLongStateOf(knownDuration.toLong() * 1000) }
+    var frame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var editCue by remember { mutableStateOf<Int?>(null) }
+    var editText by remember { mutableStateOf("") }
+    var episodeTitle by rememberSaveable(episode.n) { mutableStateOf(episode.title ?: "") }
+    var titleDialog by remember { mutableStateOf(false) }
+    var titleDraft by remember { mutableStateOf("") }
+
+    val src = episode.src.takeIf { it.isNotBlank() && it.startsWith("http") }
+    val player = remember(src, episode.n) {
+        src?.let {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(it))
+                prepare()
+            }
+        }
+    }
+    DisposableEffect(player) {
+        onDispose { player?.release() }
+    }
+    LaunchedEffect(player) {
+        if (player == null) return@LaunchedEffect
+        while (true) {
+            position = player.currentPosition
+            if (player.duration > 0) total = player.duration
+            playing = player.isPlaying
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    LaunchedEffect(src, episode.n) {
+        if (src == null) return@LaunchedEffect
+        frame = withContext(Dispatchers.IO) {
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(src, emptyMap<String, String>())
+                    retriever.getFrameAtTime(
+                        (episode.hookAt ?: 0) * 1_000_000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    )
+                } finally {
+                    retriever.release()
+                }
+            }.getOrNull()
+        }
+    }
+
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                }
+                val parsed = text?.let { parseSubtitleCues(it) }.orEmpty()
+                if (parsed.isEmpty()) {
+                    note = "تعذّر قراءة الملف — استخدم SRT أو VTT"
+                } else {
+                    cues = parsed
+                    note = "أُضيفت ${parsed.size} ترجمة من الملف"
+                }
+            }
+        }
+    }
+
+    val totalSec = (total / 1000.0).takeIf { it > 0 } ?: knownDuration.toDouble()
+    val hookPct = if (totalSec > 0) (hookAt * 100 / totalSec).toInt().coerceIn(0, 100) else 0
+
+    fun seekTo(seconds: Int) {
+        val ms = (seconds.coerceAtLeast(0) * 1000L)
+        player?.seekTo(ms.coerceAtMost(if (total > 0) total else ms))
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Fg, modifier = Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("عمليات الاستوديو", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                Text(
+                    "Upload Episode Modal",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = Cairo,
+                    color = Heading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).background(Rose.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    series.title.take(1).ifBlank { "م" },
+                    fontSize = 11.sp,
+                    fontFamily = Cairo,
+                    color = Rose,
+                    fontWeight = FontWeight.Black,
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, null, tint = Muted, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 150.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Surface2)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Timer, null, tint = Muted, modifier = Modifier.size(9.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(formatClock((total / 1000).toInt()), fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("معاينة الحلقة", fontSize = 9.sp, fontFamily = Cairo, color = Muted)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                episodeTitle.ifBlank { "الحلقة ${episode.n}" }.let {
+                                    if (episodeTitle.isBlank()) it else "الحلقة ${episode.n}: $it"
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = Cairo,
+                                color = Heading,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.Filled.Edit,
+                                null,
+                                tint = Muted,
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clickable {
+                                        titleDraft = episodeTitle
+                                        titleDialog = true
+                                    },
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(9f / 14f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Ink)
+                                .clickable {
+                                    val p = player ?: return@clickable
+                                    if (p.isPlaying) p.pause() else p.play()
+                                },
+                        ) {
+                            val still = frame
+                            val art = (episode.poster ?: series.poster)?.takeIf { it.startsWith("http") }
+                            if (player != null) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        PlayerView(ctx).apply {
+                                            useController = false
+                                            this.player = player
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else if (still != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = still.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else if (art != null) {
+                                AsyncImage(
+                                    model = art,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(Ink.copy(alpha = 0.7f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(4.dp).clip(CircleShape).background(Rose))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "${formatClock((position / 1000).toInt())} / ${formatClock((total / 1000).toInt())}",
+                                        fontSize = 8.sp,
+                                        fontFamily = Cairo,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+
+                            Box(
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Ink.copy(alpha = 0.55f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+
+                            episode.hook?.takeIf { it.isNotBlank() }?.let { hookText ->
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Ink.copy(alpha = 0.85f)),
+                                            ),
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                                ) {
+                                    Text(
+                                        hookText,
+                                        fontSize = 10.sp,
+                                        fontFamily = Cairo,
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Bolt, null, tint = Gold, modifier = Modifier.size(11.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "نقطة التشويق: ${formatClock(hookAt)}",
+                                fontSize = 9.sp,
+                                fontFamily = Cairo,
+                                color = Gold,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text("الشريط الزمني للحلقة", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Slider(
+                            value = if (total > 0) (position.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                            onValueChange = { v ->
+                                val target = (v * total).toLong()
+                                player?.seekTo(target)
+                                position = target
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Gold,
+                                activeTrackColor = Rose,
+                                inactiveTrackColor = Surface2,
+                            ),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(formatClock((total / 1000).toInt()), fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            Text(formatClock((total / 2000).toInt()), fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            Text("00:00", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                        }
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Gold.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Bolt, null, tint = Gold, modifier = Modifier.size(14.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "تحديد نقطة التشويق",
+                                    fontSize = 11.sp,
+                                    fontFamily = Cairo,
+                                    color = Heading,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text("Cliffhanger Marker", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            }
+                            StudioTag("$hookPct% من الحلقة", Gold)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StudioMiniButton("‎−10ث", Surface2, Fg, Modifier) {
+                                hookAt = (hookAt - 10).coerceAtLeast(0)
+                                seekTo(hookAt)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                formatClock(hookAt),
+                                fontSize = 24.sp,
+                                fontFamily = Cairo,
+                                color = Gold,
+                                fontWeight = FontWeight.Black,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            StudioMiniButton("+10ث", Surface2, Fg, Modifier) {
+                                hookAt = (hookAt + 10).coerceAtMost((total / 1000).toInt().coerceAtLeast(0))
+                                seekTo(hookAt)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Gold)
+                                .clickable {
+                                    hookAt = (position / 1000).toInt()
+                                    if (total == 0L) total = knownDuration * 1000L
+                                }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "تعيين عند الموضع الحالي",
+                                fontSize = 11.sp,
+                                fontFamily = Cairo,
+                                color = Ink,
+                                fontWeight = FontWeight.Black,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        ManageToggleRow(
+                            "إظهار تلقائي للانتقال للحلقة التالية",
+                            "يظهر للمشاهد عدّاد الانتقال بعد نقطة التشويق",
+                            autoNextEp,
+                        ) { autoNextEp = it }
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "إدارة وتحرير الترجمة العربية",
+                                    fontSize = 11.sp,
+                                    fontFamily = Cairo,
+                                    color = Heading,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text("Subtitles Editor · ${cues.size} سطر", fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                            }
+                            Box(
+                                Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Violet.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Edit, null, tint = Violet, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Violet.copy(alpha = 0.16f))
+                                    .border(1.dp, Violet.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
+                                    .clickable { subtitlePicker.launch(arrayOf("text/*", "application/x-subrip")) }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "رفع ملف (SRT / VTT)",
+                                    fontSize = 9.sp,
+                                    fontFamily = Cairo,
+                                    color = Violet,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Surface2)
+                                    .clickable {
+                                        note = "التوليد الآلي يحتاج خدمة ترجمة لم تُربط بعد — ارفع ملف SRT/VTT الآن"
+                                    }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "توليد تلقائي (AI Sync)",
+                                    fontSize = 9.sp,
+                                    fontFamily = Cairo,
+                                    color = Muted,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        val hint = note
+                        if (hint != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(hint, fontSize = 8.sp, fontFamily = Cairo, color = Muted)
+                        }
+                        Spacer(Modifier.height(10.dp))
+
+                        if (cues.isEmpty()) {
+                            Text(
+                                "لا ترجمة محفوظة لهذه الحلقة بعد.",
+                                fontSize = 9.sp,
+                                fontFamily = Cairo,
+                                color = Muted,
+                            )
+                        } else {
+                            cues.take(60).forEachIndexed { index, cue ->
+                                val isHook = hookAt.toDouble() >= cue.start && hookAt.toDouble() <= cue.end
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isHook) Rose.copy(alpha = 0.14f) else Surface2)
+                                        .border(
+                                            1.dp,
+                                            if (isHook) Rose.copy(alpha = 0.45f) else Line,
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                        .clickable {
+                                            editCue = index
+                                            editText = cue.text
+                                        }
+                                        .padding(9.dp),
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                "${formatStamp(cue.start)} - ${formatStamp(cue.end)}",
+                                                fontSize = 8.sp,
+                                                fontFamily = Cairo,
+                                                color = Muted,
+                                            )
+                                            if (isHook) {
+                                                Spacer(Modifier.width(6.dp))
+                                                StudioTag("نقطة التشويق", Rose)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            cue.text,
+                                            fontSize = 9.sp,
+                                            fontFamily = Cairo,
+                                            color = Fg,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { cues = cues.filterIndexed { i, _ -> i != index } },
+                                    ) {
+                                        Icon(Icons.Filled.Close, null, tint = Muted, modifier = Modifier.size(13.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StudioMiniButton("إزاحة ‎−0.5s", Surface2, Fg, Modifier.weight(1f)) {
+                                cues = cues.map { it.copy(start = (it.start - 0.5).coerceAtLeast(0.0), end = (it.end - 0.5).coerceAtLeast(0.1)) }.sortedBy { it.start }
+                            }
+                            StudioMiniButton("إزاحة ‎+0.5s", Surface2, Fg, Modifier.weight(1f)) {
+                                cues = cues.map { it.copy(start = it.start + 0.5, end = it.end + 0.5) }.sortedBy { it.start }
+                            }
+                            StudioMiniButton("+ سطر", Rose.copy(alpha = 0.18f), RoseSoft, Modifier) {
+                                val at = (position / 1000).toInt().toDouble()
+                                cues = (cues + SubtitleCue(at, at + 2.0, "")).sortedBy { it.start }
+                                editCue = cues.indexOfLast { it.start == at }
+                                editText = ""
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Surface1)
+                            .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                            .padding(12.dp),
+                    ) {
+                        SectionHeading(Icons.Filled.Check, "الحماية والحقوق الرقمية", Green)
+                        Spacer(Modifier.height(8.dp))
+                        AuditRow("الفيديو عبر HTTPS", episode.src.startsWith("https"))
+                        AuditRow("نقطة التشويق داخل مدة الحلقة", totalSec <= 0 || hookAt <= totalSec)
+                        AuditRow("ترجمة عربية محفوظة (${cues.size})", cues.isNotEmpty())
+                    }
+                }
+            }
+
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Ink.copy(alpha = 0.97f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                PrimaryButton("حفظ وموازنة الترجمة ونقطة التشويق", Modifier.fillMaxWidth()) {
+                    onSave(
+                        episode.copy(
+                            title = episodeTitle.trim().ifBlank { null },
+                            hookAt = hookAt,
+                            autoNext = autoNextEp,
+                            subtitles = cues.filter { it.text.isNotBlank() }.sortedBy { it.start },
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                GhostButton("إلغاء والعودة", Modifier.fillMaxWidth(), onClose)
+            }
+        }
+    }
+
+    val cueIndex = editCue
+    if (cueIndex != null && cueIndex in cues.indices) {
+        AlertDialog(
+            onDismissRequest = { editCue = null },
+            title = { Text("تعديل الترجمة", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column {
+                    Text(
+                        "${formatStamp(cues[cueIndex].start)} - ${formatStamp(cues[cueIndex].end)}",
+                        fontSize = 10.sp,
+                        fontFamily = Cairo,
+                        color = Muted,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    AdminField("النص", editText, { editText = it }, Modifier.fillMaxWidth(), minLines = 3)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = editText.trim()
+                    cues = if (text.isBlank()) {
+                        cues.filterIndexed { i, _ -> i != cueIndex }
+                    } else {
+                        cues.mapIndexed { i, c -> if (i == cueIndex) c.copy(text = text) else c }
+                    }
+                    editCue = null
+                }) { Text("حفظ", color = Rose) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editCue = null }) { Text("إلغاء", color = Muted) }
+            },
+        )
+    }
+
+    if (titleDialog) {
+        AlertDialog(
+            onDismissRequest = { titleDialog = false },
+            title = { Text("عنوان الحلقة ${episode.n}", style = MaterialTheme.typography.titleMedium) },
+            text = { AdminField("العنوان", titleDraft, { titleDraft = it }, Modifier.fillMaxWidth()) },
+            confirmButton = {
+                TextButton(onClick = {
+                    episodeTitle = titleDraft.trim()
+                    titleDialog = false
+                }) { Text("حفظ", color = Rose) }
+            },
+            dismissButton = {
+                TextButton(onClick = { titleDialog = false }) { Text("إلغاء", color = Muted) }
+            },
+        )
+    }
+}
+
+private fun formatStamp(seconds: Double): String {
+    val total = seconds.coerceAtLeast(0.0)
+    val mins = (total / 60).toInt()
+    val secs = total - mins * 60
+    return String.format(java.util.Locale.US, "%02d:%05.2f", mins, secs)
+}
+
+private fun parseSubtitleCues(raw: String): List<SubtitleCue> {
+    val text = raw.replace("\r\n", "\n").replace("\r", "\n").trim()
+    if (text.isEmpty()) return emptyList()
+    val out = mutableListOf<SubtitleCue>()
+    text.split(Regex("\n[ \t]*\n")).forEach { block ->
+        val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val timeIndex = lines.indexOfFirst { it.contains("-->") }
+        if (timeIndex < 0) return@forEach
+        val bounds = lines[timeIndex].split("-->")
+        if (bounds.size != 2) return@forEach
+        val start = stampToSeconds(bounds[0]) ?: return@forEach
+        val end = stampToSeconds(bounds[1]) ?: return@forEach
+        val body = lines.drop(timeIndex + 1).joinToString(" ").trim()
+        if (body.isBlank() || end <= start) return@forEach
+        out.add(SubtitleCue(start, end, body))
+    }
+    return out.sortedBy { it.start }
+}
+
+private fun stampToSeconds(raw: String): Double? {
+    val cleaned = raw.trim().substringBefore(' ').replace(',', '.')
+    val parts = cleaned.split(':')
+    if (parts.size < 2) return null
+    val secParts = parts.last().split('.')
+    val secs = secParts[0].toIntOrNull() ?: return null
+    val millis = (secParts.getOrNull(1) ?: "0").padEnd(3, '0').take(3).toIntOrNull() ?: 0
+    val mins = parts[parts.size - 2].toIntOrNull() ?: return null
+    val hours = if (parts.size >= 3) parts[parts.size - 3].toIntOrNull() ?: 0 else 0
+    return hours * 3600.0 + mins * 60.0 + secs + millis / 1000.0
+}
+
+@Composable
 private fun AuditRow(label: String, ok: Boolean) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (ok) "✓" else "×", fontSize = 12.sp, color = if (ok) Green else Danger)
@@ -3065,6 +5185,24 @@ private fun episodeJson(episode: EpisodeVideo): JsonObject = buildJsonObject {
     episode.publishAt?.let { put("publishAt", it) }
     put("vipAccess", episode.vipAccess)
     put("draft", episode.draft)
+    episode.hookAt?.let { put("hookAt", it) }
+    put("autoNext", episode.autoNext)
+    if (episode.subtitles.isNotEmpty()) {
+        put(
+            "subtitles",
+            buildJsonArray {
+                episode.subtitles.forEach { cue ->
+                    add(
+                        buildJsonObject {
+                            put("start", cue.start)
+                            put("end", cue.end)
+                            put("text", cue.text)
+                        },
+                    )
+                }
+            },
+        )
+    }
 }
 
 private fun seriesSlug(title: String): String =

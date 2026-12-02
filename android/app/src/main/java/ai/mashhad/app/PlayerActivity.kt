@@ -489,7 +489,12 @@ private fun PlayerScreen(
     var speed by remember { mutableFloatStateOf(1f) }
     var muted by remember { mutableStateOf(player.volume <= 0f) }
     var favorite by remember { mutableStateOf(seriesId.isNotBlank() && seriesId in store.favorites) }
-    var autoNext by remember { mutableStateOf(store.autoNext) }
+    var autoNext by remember {
+        mutableStateOf(
+            store.autoNext &&
+                (series?.videos?.firstOrNull { it.n == episodeNumber }?.autoNext ?: true),
+        )
+    }
     var toast by remember { mutableStateOf<String?>(null) }
     var showEpisodes by remember { mutableStateOf(false) }
     var countdownHidden by remember { mutableStateOf(false) }
