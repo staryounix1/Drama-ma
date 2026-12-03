@@ -2433,11 +2433,11 @@ private fun AdminSeriesEditor(
     var editTitles by remember(episodes) { mutableStateOf(emptyMap<Int, String>()) }
     val totalEpisodes = maxOf(seed?.episodeCount ?: 0, episodes.size, queue.maxOfOrNull { it.n } ?: 0)
     val busy = uploading || queue.any { it.status == "queued" || it.status == "uploading" }
-    val canCommit = workingId != null && !busy && episodes.isNotEmpty() &&
+    val canCommit = workingId != null && !busy &&
         episodes.all { it.src.startsWith("https://") && (it.duration ?: 0) > 0 } &&
-        (posterClean.startsWith("https://") || posterClean.startsWith("http://")) &&
-        title.trim().isNotEmpty() && tagline.trim().isNotEmpty() &&
-        freeEpisodes <= maxOf(episodes.size, 1)
+        (posterClean.isEmpty() || posterClean.startsWith("https://") || posterClean.startsWith("http://")) &&
+        title.trim().isNotEmpty() &&
+        (episodes.isEmpty() || freeEpisodes <= maxOf(episodes.size, 1))
 
     fun buildSeries(idOverride: String? = workingId): Series {
         val base = seed ?: Series()
@@ -3008,7 +3008,7 @@ private fun AdminSeriesEditor(
                         PrimaryButton(
                             "التالي: النشر",
                             Modifier.weight(1f),
-                            enabled = episodes.isNotEmpty() && !busy,
+                            enabled = !busy,
                             onClick = { saveIdentity(goNext = false); step = 2 },
                         )
                     }

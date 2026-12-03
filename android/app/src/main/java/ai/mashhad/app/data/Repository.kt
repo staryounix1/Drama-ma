@@ -151,6 +151,22 @@ internal fun EpisodeVideo.clean(): EpisodeVideo {
     )
 }
 
+internal fun SiteData.withSeries(raw: Series): SiteData {
+    val clean = raw.copy(
+        title = raw.title.trim(),
+        videos = raw.videos.sortedBy { it.n },
+        episodeCount = maxOf(raw.episodeCount, raw.videos.maxOfOrNull { it.n } ?: 0),
+    )
+    val exists = series.any { it.id == clean.id }
+    return copy(
+        series = if (exists) {
+            series.map { if (it.id == clean.id) clean else it }
+        } else {
+            series + clean
+        },
+    )
+}
+
 internal fun SiteData.withEpisode(seriesId: String, raw: EpisodeVideo): SiteData {
     val episode = raw.clean()
     var found = false
@@ -265,6 +281,13 @@ class Session(private val catalog: SiteRepository, context: Context) {
         when (action) {
             "publish" -> catalog.publishDraft()
             "discard" -> catalog.discardDraft()
+
+            "saveSeries" -> {
+                val series = mashhadJson.decodeFromJsonElement<Series>(
+                    payload["series"] ?: throw IOException("المسلسل مطلوب"),
+                )
+                catalog.updateWorking { it.withSeries(series) }
+            }
 
             "saveEpisode" -> {
                 val seriesId = payload["seriesId"]?.jsonPrimitive?.contentOrNull
