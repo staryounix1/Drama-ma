@@ -20,7 +20,9 @@ export function Field({
     <label className={`block ${className}`}>
       <span className="mb-1 block text-xs font-bold text-[#f1ecf6]">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-xs text-[#c9c2d4]">{hint}</span>}
+      {hint && (
+        <span className="mt-1 block text-xs leading-6 text-[#c9c2d4] break-words">{hint}</span>
+      )}
     </label>
   );
 }

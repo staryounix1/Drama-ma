@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.mashhad.app.data.Series
 import ai.mashhad.app.ui.theme.Cairo
+import coil.compose.AsyncImage
 import ai.mashhad.app.ui.theme.Fg
 import ai.mashhad.app.ui.theme.Gold
 import ai.mashhad.app.ui.theme.Heading
@@ -85,6 +87,24 @@ fun Poster(
             .background(posterBrush(series.mood))
             .border(1.dp, Line, RoundedCornerShape(radius.dp)),
     ) {
+        val cover = series.poster?.takeIf { it.startsWith("http") }
+        if (cover != null) {
+            AsyncImage(
+                model = cover,
+                contentDescription = series.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0x33000000), Color.Transparent, Color(0xCC08070C)),
+                        ),
+                    ),
+            )
+        }
         Box(
             Modifier
                 .fillMaxSize()

@@ -31,6 +31,14 @@ export default function Poster({ series, className = "", showRank }: PosterProps
       className={`grain relative isolate overflow-hidden rounded-card ring-1 ring-line shadow-[0_6px_20px_rgba(0,0,0,0.45)] ${className}`}
       style={moodStyle(series.mood)}
     >
+      {series.poster ? (
+        <img
+          src={series.poster}
+          alt={series.title}
+          loading="lazy"
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : null}
       <div
         className="absolute inset-0 opacity-40"
         style={{

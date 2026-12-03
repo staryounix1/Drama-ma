@@ -111,6 +111,7 @@ function cleanSeries(raw: Series): Series {
     published: raw.published !== false,
     videos,
     ...(safeUrl(raw.defaultVideo) ? { defaultVideo: safeUrl(raw.defaultVideo) } : {}),
+    poster: safeUrl(raw.poster) || undefined,
   };
 }
 

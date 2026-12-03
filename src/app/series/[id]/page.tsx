@@ -83,6 +83,13 @@ export default function SeriesPage() {
           className="relative h-[44vh] min-h-[320px] overflow-hidden rounded-b-card md:mx-4 md:mt-4 md:h-[46vh] md:rounded-card"
           style={moodStyle(series.mood)}
         >
+          {series.poster ? (
+            <img
+              src={series.poster}
+              alt={series.title}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          ) : null}
           <div
             className="absolute inset-0 opacity-40"
             style={{
@@ -191,7 +198,7 @@ export default function SeriesPage() {
             {series.cast.map((c) => (
               <span
                 key={c}
-                className="flex items-center gap-2 rounded-full bg-surface py-1 ps-1 pe-3 text-[12px] font-semibold text-white/90 ring-1 ring-line"
+                className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-surface py-1 ps-1 pe-3 text-[12px] leading-none font-semibold ring-1 ring-line"
               >
                 <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#3a2430] text-[11px] font-bold text-white">
                   {c.slice(0, 1)}

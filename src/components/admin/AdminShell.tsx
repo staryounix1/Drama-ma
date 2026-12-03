@@ -76,22 +76,27 @@ function Header() {
   return (
     <header className="sticky top-0 z-30 border-b border-white/8 bg-[#06060a]/75 backdrop-blur-xl">
       <div className="flex items-center gap-3 px-4 py-3 md:px-6">
-        <Link href="/admin" className="flex items-center gap-2 md:hidden">
-          <span className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-rose to-[#7a2a52] text-white">
+        <Link href="/admin" className="flex min-w-0 items-center gap-2 md:hidden">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-rose to-[#7a2a52] text-white">
             ◆
           </span>
-          <span className="text-sm font-extrabold">استوديو مشهد</span>
+          <span className="text-sm font-extrabold whitespace-nowrap">استوديو مشهد</span>
         </Link>
         <span className="hidden text-sm font-extrabold md:block">مركز التحكم</span>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-[#0b2a20] px-2.5 py-1 text-[11px] font-bold text-[#e9fdf4]">
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-400/50 bg-[#0b2a20] px-2.5 py-1 text-[11px] font-bold text-[#e9fdf4]">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          {loading ? "جارٍ المزامنة" : "متصل — البث يعمل"}
+          {loading ? "جارٍ المزامنة" : (
+            <>
+              <span className="sm:hidden">متصل</span>
+              <span className="hidden sm:inline">متصل — البث يعمل</span>
+            </>
+          )}
         </span>
-        <div className="ms-auto flex items-center gap-2">
+        <div className="ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <Link
             href="/"
             target="_blank"
-            className="hidden rounded-xl border border-white/12 px-3 py-1.5 text-[11px] font-bold text-white/70 hover:bg-white/5 sm:block"
+            className="hidden rounded-xl border border-white/12 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-white/5 sm:block"
           >
             ↗ عرض الموقع
           </Link>

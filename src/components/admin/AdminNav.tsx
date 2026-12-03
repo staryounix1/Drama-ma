@@ -39,10 +39,10 @@ export function AdminSidebar() {
               className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
                 active
                   ? "bg-rose/15 text-white shadow-[inset_0_0_0_1px_rgba(255,79,117,.35)]"
-                  : "text-white/60 hover:bg-white/5 hover:text-white"
+                  : "text-white hover:bg-white/5"
               }`}
             >
-              <span aria-hidden className={active ? "text-rose" : "text-white/40"}>
+              <span aria-hidden className={active ? "text-rose" : "text-white/75"}>
                 {link.icon}
               </span>
               {link.label}

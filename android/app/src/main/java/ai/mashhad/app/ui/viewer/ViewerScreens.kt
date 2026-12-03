@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.SpanStyle
@@ -90,6 +91,7 @@ import ai.mashhad.app.ui.theme.Rose
 import ai.mashhad.app.ui.theme.RoseSoft
 import ai.mashhad.app.ui.theme.Surface1
 import ai.mashhad.app.ui.theme.Surface2
+import coil.compose.AsyncImage
 import java.util.Locale
 
 @Composable
@@ -414,6 +416,14 @@ private fun Hero(
             .clip(RoundedCornerShape(26.dp)),
     ) {
         Box(Modifier.fillMaxSize().background(posterBrush(series.mood)))
+        series.poster?.takeIf { it.startsWith("http") }?.let { cover ->
+            AsyncImage(
+                model = cover,
+                contentDescription = series.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         Box(
             Modifier
                 .fillMaxSize()
@@ -570,6 +580,14 @@ fun SeriesScreen(
                     .clip(RoundedCornerShape(24.dp)),
             ) {
                 Box(Modifier.fillMaxSize().background(posterBrush(series.mood)))
+        series.poster?.takeIf { it.startsWith("http") }?.let { cover ->
+            AsyncImage(
+                model = cover,
+                contentDescription = series.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
                 Box(
                     Modifier
                         .fillMaxSize()

@@ -33,6 +33,14 @@ export default function ContinueRail() {
             className="relative w-[76vw] max-w-[320px] shrink-0 snap-start overflow-hidden rounded-card ring-1 ring-line"
             style={moodStyle(series.mood)}
           >
+            {series.poster ? (
+              <img
+                src={series.poster}
+                alt=""
+                loading="lazy"
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            ) : null}
             <div className="absolute inset-0 bg-gradient-to-l from-ink/30 to-ink/80" />
             <div className="relative flex items-center gap-3 p-3">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gradient-to-l from-rose to-rose-soft text-white shadow-[0_0_14px_rgba(255,79,117,0.45)]">

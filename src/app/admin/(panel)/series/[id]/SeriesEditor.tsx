@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import type { Series } from "@/lib/data";
+import type { EpisodeVideo, Series } from "@/lib/data";
 import { GENRES } from "@/lib/data";
 import { useAdmin } from "@/components/admin/AdminProvider";
 import { Btn, Card, Field, TextArea, TextInput, Toggle } from "@/components/admin/ui";
@@ -25,6 +25,7 @@ type Draft = {
   cast: string;
   tags: string;
   specials: string;
+  poster: string;
   defaultVideo: string;
   videoLines: string;
   hot: boolean;
@@ -49,6 +50,7 @@ const EMPTY: Draft = {
   cast: "",
   tags: "",
   specials: "",
+  poster: "",
   defaultVideo: "",
   videoLines: "",
   hot: false,
@@ -76,6 +78,7 @@ function toDraft(s: Series): Draft {
     specials: Object.entries(s.specialEpisodes ?? {})
       .map(([n, t]) => `${n}: ${t}`)
       .join("\n"),
+    poster: s.poster ?? "",
     defaultVideo: s.defaultVideo ?? "",
     videoLines: (s.videos ?? []).map((v) => `${v.n}: ${v.src}`).join("\n"),
     hot: !!s.hot,
@@ -98,7 +101,7 @@ function parseVideos(lines: string) {
   return videos;
 }
 
-function fromDraft(d: Draft): Series {
+function fromDraft(d: Draft, base: Series | null): Series {
   const specialEpisodes: Record<number, string> = {};
   d.specials
     .split("\n")
@@ -110,6 +113,18 @@ function fromDraft(d: Draft): Series {
       if (Number.isFinite(key) && rest.length) specialEpisodes[key] = rest.join(":").trim();
     });
 
+  const previous = new Map((base?.videos ?? []).map((v) => [v.n, v]));
+  const videos = d.videoLines.trim()
+    ? parseVideos(d.videoLines).map((parsed) => {
+        const old = previous.get(parsed.n);
+        if (!old) return parsed;
+        if (old.src === parsed.src) return { ...old, ...parsed };
+        const rest: EpisodeVideo = { ...old };
+        delete rest.duration;
+        return { ...rest, ...parsed };
+      })
+    : [];
+
   return {
     id: d.id.trim(),
     title: d.title,
@@ -117,18 +132,20 @@ function fromDraft(d: Draft): Series {
     synopsis: d.synopsis,
     genres: d.genres.split(",").map((g) => g.trim()).filter(Boolean),
     mood: Number(d.mood) as Series["mood"],
-    episodeCount: Number(d.episodeCount),
-    freeEpisodes: Number(d.freeEpisodes),
-    unlockCost: Number(d.unlockCost),
-    rating: Number(d.rating),
-    views: Number(d.views),
-    year: Number(d.year),
+    episodeCount: Math.max(1, Math.round(Number(d.episodeCount) || 1)),
+    freeEpisodes: Math.max(0, Math.round(Number(d.freeEpisodes) || 0)),
+    unlockCost: Math.max(0, Math.round(Number(d.unlockCost) || 0)),
+    rating: Number(d.rating) || 0,
+    views: Math.max(0, Math.round(Number(d.views) || 0)),
+    year: Number(d.year) || new Date().getFullYear(),
     status: d.status === "مكتمل" ? "مكتمل" : "يُعرض",
     cast: d.cast.split(",").map((c) => c.trim()).filter(Boolean),
     tags: d.tags.split(",").map((t) => t.trim()).filter(Boolean),
     specialEpisodes,
+    ...(base && base.order !== undefined ? { order: base.order } : {}),
+    ...(d.poster.trim() ? { poster: d.poster.trim() } : {}),
     ...(d.defaultVideo.trim() ? { defaultVideo: d.defaultVideo.trim() } : {}),
-    videos: parseVideos(d.videoLines),
+    videos,
     hot: d.hot,
     isNew: d.isNew,
     published: d.published,
@@ -167,12 +184,16 @@ export default function SeriesEditor({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage(null);
-    const series = fromDraft(draft);
+    const series = fromDraft(draft, isNew ? null : initial);
     if (!series.title.trim()) {
       setMessage("العنوان مطلوب");
       return;
     }
-    if (isNew && knownSeries.some((s) => s.id === series.id) && series.id) {
+    if (!isNew && initial && draft.id.trim() !== initial.id) {
+      setMessage("لا يمكن تغيير المعرّف بعد إنشاء المسلسل");
+      return;
+    }
+    if (isNew && series.id && knownSeries.some((s) => s.id === series.id)) {
       setMessage("المعرّف مستخدم مسبقًا");
       return;
     }
@@ -197,7 +218,7 @@ export default function SeriesEditor({
         <div className="flex gap-2">
           <Link
             href="/admin/series"
-            className="rounded-xl border border-white/12 px-4 py-2 text-xs font-extrabold text-white/70"
+            className="rounded-xl border border-white/25 bg-white/5 px-4 py-2 text-xs font-extrabold text-white hover:bg-white/10"
           >
             إلغاء
           </Link>
@@ -218,12 +239,13 @@ export default function SeriesEditor({
           </Field>
           <Field
             label="المعرّف (URL)"
-            hint={isNew ? "حروف إنجليزية وأرقام وشرطات" : "لا يُنصح بتغييره بعد النشر"}
+            hint={isNew ? "اتركه فارغًا ليُشتق من العنوان" : "لا يمكن تغييره بعد الإنشاء"}
           >
             <TextInput
               value={draft.id}
               onChange={(e) => set("id", e.target.value)}
               placeholder="my-series"
+              readOnly={!isNew}
             />
           </Field>
           <Field label="الجملة التعريفية" className="sm:col-span-2">
@@ -231,6 +253,34 @@ export default function SeriesEditor({
           </Field>
           <Field label="الملخص" className="sm:col-span-2">
             <TextArea value={draft.synopsis} onChange={(e) => set("synopsis", e.target.value)} />
+          </Field>
+          <Field
+            label="صورة الغلاف"
+            hint="رابط https لصورة عمودية 9:16"
+            className="sm:col-span-2"
+          >
+            <div className="flex gap-3">
+              <div className="h-32 w-20 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-white/5">
+                {draft.poster.trim() ? (
+                  <img
+                    src={draft.poster.trim()}
+                    alt="غلاف المسلسل"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-full items-center justify-center text-[10px] font-bold text-white/30">
+                    لا صورة
+                  </span>
+                )}
+              </div>
+              <TextInput
+                dir="ltr"
+                value={draft.poster}
+                onChange={(e) => set("poster", e.target.value)}
+                placeholder="https://…"
+                className="flex-1 self-start"
+              />
+            </div>
           </Field>
           <Field label="الأنواع (مفصولة بفواصل)" hint={GENRES.join(" • ")}>
             <TextInput value={draft.genres} onChange={(e) => set("genres", e.target.value)} />
