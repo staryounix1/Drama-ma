@@ -7,6 +7,7 @@ import {
   DEFAULT_PLANS,
   DEFAULT_SETTINGS,
   SEED_SITE,
+  isPublished,
   visibleSeries,
   type Announcement,
   type CoinPack,
@@ -62,7 +63,7 @@ export function ContentProvider({ children }: { children: React.ReactNode }) {
         if (!alive) return;
         if (!data) throw new Error("site payload missing");
         setContent({
-          series: data.series ?? INITIAL.series,
+          series: data.series ? data.series.filter(isPublished) : INITIAL.series,
           settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
           packs: data.packs ?? DEFAULT_PACKS,
           plans: data.plans ?? DEFAULT_PLANS,

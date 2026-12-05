@@ -311,7 +311,17 @@ fun AdminRoot(
             } else if (manageSeries != null) {
                 AdminSeriesManage(
                     series = manageSeries,
+                    featuredId = site.settings.featuredId,
                     onClose = { manageSeriesId = null },
+                    onPin = { id ->
+                        send(
+                            buildJsonObject {
+                                put("action", "saveSettings")
+                                putJsonObject("settings") { put("featuredId", id ?: "") }
+                            },
+                            if (id == null) "أُزيل المسلسل من البانر الرئيسي" else "ثُبّت المسلسل في البانر الرئيسي",
+                        )
+                    },
                     onSave = { series, publishNow ->
                         send(
                             buildJsonObject {
@@ -402,7 +412,7 @@ fun AdminRoot(
                                 App.session.action(
                                     buildJsonObject {
                                         put("action", "saveSeries")
-                                        put("series", Json.encodeToJsonElement(Series.serializer(), series.copy(published = true)))
+                                        put("series", Json.encodeToJsonElement(Series.serializer(), series))
                                     },
                                 )
                                 series.videos.forEach { video ->
@@ -2421,7 +2431,7 @@ private fun AdminSeriesEditor(
     var dayOffset by rememberSaveable(key) { mutableStateOf(0) }
     var hour by rememberSaveable(key) { mutableStateOf(20) }
     var announce by rememberSaveable(key) { mutableStateOf(true) }
-    var feature by rememberSaveable(key) { mutableStateOf(false) }
+    var feature by rememberSaveable(key) { mutableStateOf(site.settings.featuredId == seed?.id) }
     var commitNotice by remember { mutableStateOf<String?>(null) }
 
     val posterClean = poster.trim()
@@ -3170,8 +3180,10 @@ private fun AdminSeriesEditor(
 @Composable
 private fun AdminSeriesManage(
     series: Series,
+    featuredId: String?,
     onClose: () -> Unit,
     onSave: (Series, Boolean) -> Unit,
+    onPin: (String?) -> Unit,
     onSaveEpisode: (String, EpisodeVideo) -> Unit,
     onDeleteEpisode: (String, Int) -> Unit,
     onPublishEpisode: (String, Int) -> Unit,
@@ -3777,6 +3789,21 @@ private fun AdminSeriesManage(
                     .background(Ink.copy(alpha = 0.97f))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "تثبيت في البانر الرئيسي",
+                        Modifier.weight(1f),
+                        fontSize = 12.sp,
+                        fontFamily = Cairo,
+                        color = Fg,
+                    )
+                    Switch(
+                        checked = featuredId == series.id,
+                        onCheckedChange = { on -> onPin(if (on) series.id else null) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Rose, uncheckedTrackColor = Surface2),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 PrimaryButton("حفظ وتحديث التغييرات فورًا", Modifier.fillMaxWidth()) {
                     onSave(buildSeries(), true)
                 }
@@ -3785,9 +3812,14 @@ private fun AdminSeriesManage(
                     GhostButton("حفظ كمسودة", Modifier.weight(1f)) {
                         onSave(buildSeries(), false)
                     }
-                    GhostButton("إيقاف العرض", Modifier.weight(1f)) {
-                        visibility = "paused"
-                        onSave(buildSeries().copy(published = false, status = "موقوف"), false)
+                    GhostButton(if (shown) "إيقاف العرض" else "إظهار العرض", Modifier.weight(1f)) {
+                        if (shown) {
+                            visibility = "paused"
+                            onSave(buildSeries().copy(published = false, status = "موقوف"), false)
+                        } else {
+                            visibility = "active"
+                            onSave(buildSeries().copy(published = true, status = "يُعرض"), false)
+                        }
                     }
                 }
             }

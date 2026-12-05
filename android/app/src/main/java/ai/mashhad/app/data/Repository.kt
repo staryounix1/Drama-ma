@@ -10,7 +10,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.IOException
@@ -287,6 +289,12 @@ class Session(private val catalog: SiteRepository, context: Context) {
                     payload["series"] ?: throw IOException("المسلسل مطلوب"),
                 )
                 catalog.updateWorking { it.withSeries(series) }
+                // الإظهار/الإخفاء يظهر للزائر فورًا دون نشر بقية تعديلات المسودة.
+                catalog.updatePublished { site ->
+                    site.copy(series = site.series.map { s ->
+                        if (s.id == series.id) s.copy(published = series.published) else s
+                    })
+                }
             }
 
             "saveEpisode" -> {
@@ -316,9 +324,15 @@ class Session(private val catalog: SiteRepository, context: Context) {
 
             "togglePublish" -> {
                 val id = payload["id"]?.jsonPrimitive?.contentOrNull ?: ""
-                catalog.updateWorking { site ->
+                val working = catalog.updateWorking { site ->
                     site.copy(series = site.series.map { s ->
                         if (s.id == id) s.copy(published = !(s.published != false)) else s
+                    })
+                }
+                val flag = working.series.firstOrNull { it.id == id }?.published
+                if (flag != null) catalog.updatePublished { site ->
+                    site.copy(series = site.series.map { s ->
+                        if (s.id == id) s.copy(published = flag) else s
                     })
                 }
             }
@@ -327,6 +341,18 @@ class Session(private val catalog: SiteRepository, context: Context) {
                 val id = payload["id"]?.jsonPrimitive?.contentOrNull ?: ""
                 val up = payload["direction"]?.jsonPrimitive?.contentOrNull != "down"
                 catalog.updateWorking { it.movedSeries(id, up) }
+            }
+
+            "saveSettings" -> {
+                val patch = payload["settings"] as? JsonObject ?: throw IOException("الإعدادات مطلوبة")
+                fun apply(site: SiteData): SiteData {
+                    val merged = JsonObject(
+                        mashhadJson.encodeToJsonElement(SiteSettings.serializer(), site.settings).jsonObject + patch,
+                    )
+                    return site.copy(settings = mashhadJson.decodeFromJsonElement(merged))
+                }
+                catalog.updateWorking(::apply)
+                catalog.updatePublished(::apply)
             }
 
             "saveAnnouncement" -> {

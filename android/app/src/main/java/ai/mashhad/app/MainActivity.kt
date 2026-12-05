@@ -61,6 +61,7 @@ import ai.mashhad.app.data.Cloud
 import ai.mashhad.app.data.Episode
 import ai.mashhad.app.data.Series
 import ai.mashhad.app.data.episodes
+import ai.mashhad.app.data.forViewers
 import ai.mashhad.app.ui.ContentState
 import ai.mashhad.app.ui.theme.Cairo
 import ai.mashhad.app.ui.theme.Gold
@@ -143,7 +144,7 @@ fun MashhadApp() {
     val content: ContentState = viewModel()
     val context = LocalContext.current
     val store = App.store
-    val site = content.site
+    val site = content.site?.forViewers()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
     val showTabs = route in tabs.map { it.route }
@@ -292,7 +293,7 @@ fun MashhadApp() {
                     }
                     composable("admin") {
                         AdminRoot(
-                            site = site,
+                            site = content.site!!,
                             onBack = { nav.popBackStack() },
                             onSiteChanged = { content.load(true) },
                             isAdmin = Cloud.session?.isAdmin == true,

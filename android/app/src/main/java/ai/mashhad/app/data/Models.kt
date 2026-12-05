@@ -172,6 +172,13 @@ data class SiteData(
     val updatedAt: String = "",
 )
 
+/** نسخة الزائر: تُخفي المسلسلات غير المنشورة وتُفرّغ التثبيت إن أشار إلى مسلسل مخفي. */
+fun SiteData.forViewers(): SiteData {
+    val visible = series.filter { it.published != false }
+    val pinned = settings.featuredId?.takeIf { id -> visible.any { it.id == id } }
+    return copy(series = visible, settings = settings.copy(featuredId = pinned))
+}
+
 fun formatViews(n: Long): String = when {
     n >= 1_000_000 -> String.format("%.1fM", n / 1_000_000.0)
     n >= 1_000 -> "${Math.round(n / 1_000.0)}K"
